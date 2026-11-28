@@ -1479,6 +1479,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 screenWidth = cap.screen.width, screenHeight = cap.screen.height, keyboardShown = cap.keyboardShown,
                 windows = cap.windows, detail = detail, previousKeys = previous, notes = notes.map { it.second },
                 unreadable = cap.unreadableWindowTitle != null,
+                longNoteReading = detail && pkg == "com.xingin.xhs" &&
+                    !protectedPage && !cap.ownAppInFront && !cap.partial && !cap.truncated &&
+                    !unavailable(cap) && cap.keyboardShown == false &&
+                    secretFieldBounds(cap.windows).isEmpty() &&
+                    PhoneControl.peek()?.policies()?.denyPackages?.let { pkg !in it } == true,
             ),
         )
         var formatted = format(notes)
