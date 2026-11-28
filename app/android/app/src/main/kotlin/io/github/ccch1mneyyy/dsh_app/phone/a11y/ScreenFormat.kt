@@ -38,6 +38,8 @@ class ScreenInput(
     /** The front window gave us no content at all (probably filtered): not the same as a poor tree. */
     val unreadable: Boolean = false,
     val charBudget: Int = 3000,
+    /** Explicit, foreground-only extension for public note text. */
+    val longNoteReading: Boolean = false,
 )
 
 enum class ElementKind { ITEM, INPUT, LIST }
@@ -108,6 +110,8 @@ class IndexedElement(
 object ScreenFormat {
     const val LABEL_CAP = 60
     const val FULL_CAP = 300
+    private const val LONG_NOTE_ITEM_CAP = 2400
+    private const val LONG_NOTE_BUDGET = 3000
     const val POOR_TREE = 5
     private const val ROW_CAP = 64
     private const val MERGE_LABEL = 16
@@ -192,6 +196,24 @@ object ScreenFormat {
         for (line in kept) {
             header.append('\n')
             header.append(line.render(ids, input.detail) { item -> markNew && item.kind != ElementKind.LIST && keyOf[item] !in prev })
+        }
+
+        // Supplement existing numbered labels only; do not change action identity or expose input contents.
+        if (input.longNoteReading && input.detail && !input.unreadable &&
+            input.packageName == "com.xingin.xhs") {
+            var remaining = LONG_NOTE_BUDGET
+            var heading = false
+            for ((item, id) in ids.entries.sortedBy { it.value }) {
+                if (item.window.packageName != input.packageName || item.kind != ElementKind.ITEM ||
+                    item.node.password || item.secret || item.sensitive != null ||
+                    item.label.length <= LABEL_CAP) continue
+                val prefix = "\n[$id] "
+                if (remaining <= prefix.length + LABEL_CAP) break
+                val body = clip(item.label, minOf(LONG_NOTE_ITEM_CAP, remaining - prefix.length))
+                if (!heading) { header.append("\n长文补充（已遮蔽，仅当前屏可读文字）"); heading = true }
+                header.append(prefix).append(body)
+                remaining -= prefix.length + body.length
+            }
         }
 
         val elements = ids.entries.sortedBy { it.value }.map { (item, id) ->
