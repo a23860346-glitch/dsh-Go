@@ -206,6 +206,18 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         text.append("\n提示：本屏有银行卡号或身份证号，这次没有附截图。")
                     // l10n:keep agent screen result
                     left < 900 -> text.append("\n提示：读屏用时过长，这次没有附截图。")
+                    Build.VERSION.SDK_INT == 29 && image -> {
+                        // User-authorized single photo, not a coordinate-action witness.
+                        val photo = legacyNotePhoto(cap, snap, generation, minOf(left - 300, 2_500))
+                        if (photo != null) {
+                            bytes = photo
+                            mime = "image/jpeg"
+                            imageReadPackages = setOf("com.xingin.xhs")
+                            text.append("\n已附本次授权的小红书图片区域。仅供阅读，不支持截图坐标点击。")
+                        } else {
+                            text.append("\n提示：Android 10 单次图片截图未返回。请在小红书图片笔记内，通过快捷设置「小红书单次截图」授权后重新请求；不完整或敏感页面不截图。")
+                        }
+                    }
                     else -> {
                         val window = if (cap.windows.size == 1) cap.windows[0] else null
                         val secrets = secretFieldBounds(cap.windows)
@@ -254,6 +266,65 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 readPackages = snap.readPackages, focus = snap.focus.takeUnless { secure },
                 imageReadPackages = imageReadPackages)
         } finally { cap.recycle() }
+    }
+
+    /**
+     * Legacy full-display projection has no reliable per-window pixel provenance.
+     * Admit only an identified public-note image crop, with explicit local consent
+     * and stable, complete accessibility observations around the capture.
+     * Never turn a legacy crop into an actionable coordinate observation.
+     */
+    private fun legacyNotePhoto(cap: Capture, snap: Snapshot, gen: Long, budgetMs: Long): ByteArray? {
+        if (!LegacyNotePhotoService.ready || snap.protectedPage || snap.ownApp ||
+            snap.hidden || snap.unreadable || cancelled(gen) || budgetMs < 900) return null
+        fun allowed(c: Capture): Boolean {
+            val window = c.windows.singleOrNull() ?: return false
+            val pkg = c.packageName ?: return false
+            if (pkg != "com.xingin.xhs" || window.packageName != pkg || !c.visualComplete ||
+                c.ownAppInFront || c.systemInFront || c.keyboardShown != false ||
+                c.partial || c.truncated || unavailable(c) || secretFieldBounds(c.windows).isNotEmpty() ||
+                !availability().ok || cancelled(gen)) return false
+            if (PhoneControl.peek()?.policies()?.denyPackages?.let { pkg !in it } != true) return false
+            val titles = c.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(window.root, c.screen.height)
+            if (ProtectedPages.isProtected(pkg, titles)) return false
+            return ScreenFormat.index(c.windows).none {
+                it.fullText.contains("«银行卡") || it.fullText.contains("«身份证")
+            }
+        }
+        fun target(c: Capture): IndexedElement? {
+            if (!allowed(c)) return null
+            val entry = ScreenFormat.index(c.windows).singleOrNull {
+                it.fullText.startsWith("图片,第") || it.fullText.startsWith("图片，第")
+            } ?: return null
+            val box = entry.bounds
+            if (box.isEmpty || box.width < 100 || box.height < 100 ||
+                box.intersect(c.screen) != box ||
+                c.visualOcclusions.any { !it.intersect(box).isEmpty }) return null
+            return entry
+        }
+        val original = target(cap) ?: return null
+        val deadline = SystemClock.uptimeMillis() + budgetMs
+        try {
+            overlay.hideForCaptureWithReceipt() ?: return null
+            val before = capture(minOf(500, (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1)))
+            try {
+                val first = target(before) ?: return null
+                if (first.fingerprint != original.fingerprint || before.screen != cap.screen) return null
+                val transitions = visual.transitions()
+                val remaining = deadline - SystemClock.uptimeMillis() - 500
+                if (remaining <= 0) return null
+                val jpeg = LegacyNotePhotoService.takeOne(before.screen, first.bounds, remaining) ?: return null
+                val after = capture(minOf(500, (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1)))
+                try {
+                    val last = target(after) ?: return null
+                    return jpeg.takeIf {
+                        SystemClock.uptimeMillis() < deadline && latest === snap &&
+                            visual.transitions() == transitions && after.screen == before.screen &&
+                            last.fingerprint == first.fingerprint && last.fullText == first.fullText
+                    }
+                } finally { after.recycle() }
+            } finally { before.recycle() }
+        } finally { overlay.hideForCapture(false) }
     }
 
     private fun ocrAllowed(cap: Capture, snap: Snapshot, gen: Long): Boolean =
