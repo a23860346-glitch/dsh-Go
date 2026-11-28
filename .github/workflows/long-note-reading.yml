@@ -1,0 +1,57 @@
+name: Long note reading - Android test build
+on:
+  push:
+    branches: [long-note-reading]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: long-note-reading-build
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DSH_MAVEN_MIRRORS: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          gradle-version: '9.3.1'
+      - name: Prepare dependencies
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > android/local.properties
+      - name: Test note formatting and existing screen behavior
+        working-directory: app/android
+        run: gradle --stacktrace :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug --tests '*ScreenFormatTest'
+      - name: Prepare full build toolchain
+        if: github.event.repository.private == true
+        run: bash tooling/setup-toolchain.sh
+      - name: Build side-by-side ARM64 test APK
+        if: github.event.repository.private == true
+        run: |
+          source tooling/env.sh
+          bash runtime/build-runtime.sh arm64-v8a
+          DSH_BETA_TOKEN_FILE= bash tooling/build-apk.sh -f arm64 --side --no-companion --no-star
+      - name: Store private test APK
+        if: github.event.repository.private == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: long-note-reading-arm64-test
+          path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          if-no-files-found: error
+          retention-days: 3
