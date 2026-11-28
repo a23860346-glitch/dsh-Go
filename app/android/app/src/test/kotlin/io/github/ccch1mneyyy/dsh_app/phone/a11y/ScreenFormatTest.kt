@@ -5,6 +5,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScreenFormatTest {
+    @Test fun longNoteReadingIsOptInAndLeavesActionIdentityUnchanged() {
+        val pkg = "com.xingin.xhs"
+        val frame = Box(0, 0, 400, 800)
+        val article = "笔记内容".repeat(80) + "正文结束标记"
+        val node = UiNode(className = "android.widget.TextView", text = article,
+            bounds = Box(0, 180, 400, 480), clickable = true)
+        val windows = listOf(UiWindow(1, WindowKind.APP, pkg, null, frame,
+            UiNode(bounds = frame, children = listOf(node))))
+        fun read(detail: Boolean, enabled: Boolean, packageName: String = pkg) = ScreenFormat.format(
+            ScreenInput("s1", "Example", packageName, 400, 800, false, windows,
+                detail = detail, longNoteReading = enabled))
+        val standard = read(false, false)
+        val extended = read(true, true)
+        assertFalse(standard.text.contains("正文结束标记"))
+        assertTrue(extended.text.contains("正文结束标记"))
+        assertFalse(read(true, false).text.contains("正文结束标记"))
+        assertFalse(read(false, true).text.contains("正文结束标记"))
+        assertFalse(read(true, true, "example.app").text.contains("正文结束标记"))
+        assertEquals(standard.elements.single().fingerprint, extended.elements.single().fingerprint)
+        assertEquals(standard.elements.single().label, extended.elements.single().label)
+    }
+
+    @Test fun longNoteReadingDoesNotExtendEditableText() {
+        val pkg = "com.xingin.xhs"
+        val frame = Box(0, 0, 400, 800)
+        val node = UiNode(className = "android.widget.EditText", editable = true,
+            text = "输入文字".repeat(40) + "输入结束标记", bounds = Box(0, 180, 400, 480))
+        val windows = listOf(UiWindow(1, WindowKind.APP, pkg, null, frame,
+            UiNode(bounds = frame, children = listOf(node))))
+        val screen = ScreenFormat.format(ScreenInput("s1", "Example", pkg, 400, 800, false,
+            windows, detail = true, longNoteReading = true))
+        assertFalse(screen.text.contains("输入结束标记"))
+    }
+
     private fun format(vararg nodes: UiNode): FormattedScreen {
         val bounds = Box(0, 0, 400, 800)
         return ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
