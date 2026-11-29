@@ -57,6 +57,8 @@ internal class Capture(
     val typedTransitions: Long? = null,
     /** Delivered events for the same read; independent of the window-transition counter. */
     val typedEvents: Long? = null,
+    /** Fixed diagnostic labels only; never window content or identities. */
+    val visualIssues: List<String> = emptyList(),
 ) {
     fun native(ref: Int): AccessibilityNodeInfo? = natives.getOrNull(ref)
 
@@ -102,6 +104,7 @@ internal object TreeCapture {
         val keyboard = WindowContent.keyboardShown(all?.map { it.type }, AccessibilityWindowInfo.TYPE_INPUT_METHOD)
         // Conservative whole-window facts. Only our own confirmed overlay is ignored; small
         // system chrome is retained as an occluder, never silently treated as target-free space.
+        val visualIssues = linkedSetOf<String>()
         val visual = runCatching {
             all ?: error("No window enumeration")
             val apps = mutableListOf<Int>()
@@ -114,19 +117,33 @@ internal object TreeCapture {
                 when (w.type) {
                     AccessibilityWindowInfo.TYPE_APPLICATION -> apps += w.id
                     AccessibilityWindowInfo.TYPE_SYSTEM -> {
-                        if (box.area.toDouble() / screen.area.coerceAtLeast(1) >= 0.5) complete = false
+                        if (box.area.toDouble() / screen.area.coerceAtLeast(1) >= 0.5) {
+                            complete = false
+                            visualIssues += "large_system_window"
+                        }
                         occlusions += box
                     }
                     AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> {
                         val root = w.root
-                        try { refreshTyped(root, st); if (root?.packageName?.toString() != ownPackage) complete = false }
+                        try {
+                            refreshTyped(root, st)
+                            if (root?.packageName?.toString() != ownPackage) {
+                                complete = false
+                                visualIssues += if (root == null) "overlay_root_unavailable" else "foreign_overlay"
+                            }
+                        }
                         finally { root?.let(::release) }
                     }
-                    else -> complete = false // IME, divider, magnifier or unknown overlay.
+                    else -> {
+                        complete = false // IME, divider, magnifier or unknown overlay.
+                        visualIssues += "other_window_type"
+                    }
                 }
             }
+            if (apps.size != 1) visualIssues += if (apps.isEmpty()) "no_app_window" else "multiple_app_windows"
             Triple(apps.singleOrNull(), complete && apps.size == 1, occlusions.toList())
         }.getOrNull()
+        if (visual == null) visualIssues += "window_enumeration_failed"
         val imageWindows = mutableListOf<CapturedImageWindow>()
         val chosen = mutableListOf<UiWindow>()
         var topPackage: String? = null
@@ -207,6 +224,11 @@ internal object TreeCapture {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT < 33) all.orEmpty().forEach { runCatching { it.recycle() } }
         }
+        if (!st.visualComplete) visualIssues += "tree_child_unavailable"
+        if (st.truncated) visualIssues += "tree_truncated"
+        if (st.partial) visualIssues += "tree_partial"
+        if (hidden != null || unreadable != null) visualIssues += "window_unreadable"
+        if (chosen.size != 1 || chosen.singleOrNull()?.id != visual?.first) visualIssues += "window_selection_mismatch"
         return Capture(
             windows = chosen,
             natives = st.natives,
@@ -226,6 +248,7 @@ internal object TreeCapture {
             imageWindows = imageWindows.toList(),
             typedTransitions = st.typedTransitions.takeIf { st.typedFresh },
             typedEvents = st.typedEvents.takeIf { st.typedFresh },
+            visualIssues = visualIssues.toList(),
         )
     }
 
