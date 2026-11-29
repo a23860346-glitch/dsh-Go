@@ -26,7 +26,7 @@ Not verified: MIUI share chooser, preview rendering, physical obscured-touch fla
 One-install device acceptance:
 
 1. Update the test APK; keep the original app and connector. Do not grant MediaProjection for image reading.
-2. Keep daily overlays. Share a non-sensitive gallery image to the test app, inspect the preview and confirm. If touch-obscuration protection refuses confirmation, temporarily remove the obscuring overlay for confirmation only.
+2. Keep daily overlays. Share a non-sensitive gallery image to “DSH · Single image for MCP”, inspect the preview and confirm. If touch-obscuration protection refuses confirmation, temporarily remove the obscuring overlay for confirmation only.
 3. Return to the Xiaohongshu note and explicitly request an image in ordinary ChatGPT. It must be labeled as a user-shared file. A second request must not replay it.
 4. Share again, confirm, then turn the screen off and unlock. Reading must refuse; also check task stop and 90-second expiry.
 5. Without a shared file, image requests must explain the share alternative and never send display-projection pixels.

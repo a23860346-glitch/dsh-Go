@@ -6,4 +6,8 @@
     <string name="photo_share_error">Could not read this image, or it is too large. Share another image.</string>
     <string name="photo_share_review">Review the whole image. After confirmation, the next explicit image request within 90 seconds sends this file to your connected AI. No screen is captured. Return to the Xiaohongshu note, then request its image. Stopping phone control or turning off the screen revokes it.</string>
     <string name="photo_share_confirmed">Confirmed. Return to Xiaohongshu and request the image.</string>
+    <string name="photo_share_target">DSH · Single image for MCP</string>
+    <string name="photo_diagnostic_tile">Screen capture consent diagnostic</string>
+    <string name="photo_diagnostic_title">Diagnostic screen capture consent is active</string>
+    <string name="photo_diagnostic_wait">No automatic images are sent with this consent. Revoked after 90 seconds.</string>
 </resources>

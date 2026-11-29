@@ -31,6 +31,8 @@ import android.os.PowerManager
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.view.Display
+import io.github.ccch1mneyyy.dsh_app.R
+import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -44,7 +46,7 @@ class LegacyNotePhotoTile : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.let {
-            it.label = "小红书单次截图"
+            it.label = AppStrings.get(this, R.string.photo_diagnostic_tile)
             it.state = when {
                 Build.VERSION.SDK_INT != 29 -> Tile.STATE_UNAVAILABLE
                 LegacyNotePhotoService.ready -> Tile.STATE_ACTIVE
@@ -133,8 +135,8 @@ class LegacyNotePhotoService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = Notification.Builder(this, "legacy-note-photo")
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
-                .setContentTitle("已授权小红书单次截图")
-                .setContentText("90 秒内等待一次图片读取；点击停止可撤销")
+                .setContentTitle(AppStrings.get(this, R.string.photo_diagnostic_title))
+                .setContentText(AppStrings.get(this, R.string.photo_diagnostic_wait))
                 .setOngoing(true)
                 .addAction(Notification.Action.Builder(null, "停止", stop).build())
                 .build()

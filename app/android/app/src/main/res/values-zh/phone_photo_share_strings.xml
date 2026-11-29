@@ -6,4 +6,8 @@
     <string name="photo_share_error">无法读取图片，或图片过大。请重新分享一张图片。</string>
     <string name="photo_share_review">请检查完整图片。确认后，90 秒内下一次显式图片请求会发送这张图片给所连接的 AI；不会抓取屏幕。返回小红书笔记后再请求。停止手机任务或熄屏可撤销。</string>
     <string name="photo_share_confirmed">已确认。请返回小红书再请求图片。</string>
+    <string name="photo_share_target">DSH · MCP 单张图片</string>
+    <string name="photo_diagnostic_tile">截图授权诊断</string>
+    <string name="photo_diagnostic_title">诊断用截图授权已开启</string>
+    <string name="photo_diagnostic_wait">此授权不允许自动外发图片；90 秒后撤销。</string>
 </resources>

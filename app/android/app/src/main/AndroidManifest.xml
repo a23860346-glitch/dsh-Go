@@ -293,7 +293,7 @@
         </service>
         <!-- Explicit local consent for a single Android 10 public-note photo. -->
         <activity android:name=".phone.a11y.LegacyNotePhotoShare" android:exported="true"
-            android:label="${appLabel}" android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:label="@string/photo_share_target" android:theme="@android:style/Theme.Material.Light.NoActionBar"
             android:excludeFromRecents="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -306,7 +306,7 @@
         <service android:name=".phone.a11y.LegacyNotePhotoService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".phone.a11y.LegacyNotePhotoTile" android:exported="true"
-            android:icon="@android:drawable/ic_menu_camera" android:label="小红书单次截图"
+            android:icon="@android:drawable/ic_menu_camera" android:label="@string/photo_diagnostic_tile"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
