@@ -285,7 +285,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val pkg = c.packageName ?: return false
             if (pkg != "com.xingin.xhs" || window.packageName != pkg) return false
             stage("visual_completeness")
-            if (!c.visualComplete) return false
+            if (!c.visualComplete) {
+                stage("visual_completeness:" + c.visualIssues.ifEmpty { listOf("unspecified") }.joinToString(","))
+                return false
+            }
             stage("foreground_context")
             if (c.ownAppInFront || c.systemInFront || c.keyboardShown != false) return false
             stage("tree_completeness")
