@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -100,6 +101,37 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
   int _resumeRead = 0;
 
   PhoneController get _phone => ref.read(phoneProvider.notifier);
+
+  // This local-only control is offered only by the Android 10 native handler.
+  static const _legacyPhotoChannel = MethodChannel('dsh/app');
+  late final Future<bool> _legacyPhotoSupported = _checkLegacyPhotoSupport();
+
+  Future<bool> _checkLegacyPhotoSupport() async {
+    try {
+      return await _legacyPhotoChannel.invokeMethod<bool>('legacyNotePhotoSupported') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> _authorizeLegacyPhoto() async {
+    bool opened = false;
+    try {
+      opened = await _legacyPhotoChannel.invokeMethod<bool>('openLegacyNotePhotoConsent') ?? false;
+    } on PlatformException {
+      // Local activity unavailable.
+    } on MissingPluginException {
+      // Not an Android 10 native build.
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('无法打开授权，可能已有一次授权生效。可在通知栏停止后重试。')),
+      );
+    }
+  }
+
 
   @override
   void initState() {
@@ -367,6 +399,28 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                 )
               : Switch(value: status.enabled, onChanged: toggle),
         ),
+        if (ready && status.enabled)
+          FutureBuilder<bool>(
+            future: _legacyPhotoSupported,
+            builder: (context, snapshot) {
+              if (snapshot.data != true) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: ListPageCard(
+                  children: [
+                    ListPageRow(
+                      key: const ValueKey('legacy-note-photo-consent'),
+                      icon: AppIcons.readScreen,
+                      title: '小红书单次截图授权',
+                      subtitle: '本人确认后 90 秒内允许一次图片读取，可随时停止。授权后返回小红书笔记。',
+                      subtitleMaxLines: 3,
+                      onTap: _authorizeLegacyPhoto,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         if (state.policies?.unlocks.isNotEmpty ?? false)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
