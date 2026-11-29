@@ -190,6 +190,23 @@ class MainActivity : FlutterActivity() {
         appChannel!!.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getTimeZoneId" -> result.success(TimeZone.getDefault().id)
+                // Local settings UI only. The OS still requires explicit screen-capture consent.
+                "legacyNotePhotoSupported" -> result.success(Build.VERSION.SDK_INT == 29)
+                "openLegacyNotePhotoConsent" -> {
+                    if (Build.VERSION.SDK_INT != 29 || !inForeground ||
+                        getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
+                        io.github.ccch1mneyyy.dsh_app.phone.a11y.LegacyNotePhotoService.ready) {
+                        result.success(false)
+                    } else {
+                        try {
+                            startActivity(Intent(this,
+                                io.github.ccch1mneyyy.dsh_app.phone.a11y.LegacyNotePhotoConsent::class.java))
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                }
                 "companionAssistantStatus" -> result.success(mapOf(
                     "selected" to CompanionAssistant.selected(this),
                     "sharePage" to CompanionAssistant.sharePage(this),
