@@ -279,12 +279,19 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (!LegacyNotePhotoService.ready || snap.protectedPage || snap.ownApp ||
             snap.hidden || snap.unreadable || cancelled(gen) || budgetMs < 900) return null
         fun allowed(c: Capture): Boolean {
+            stage("window_count")
             val window = c.windows.singleOrNull() ?: return false
+            stage("app_identity")
             val pkg = c.packageName ?: return false
-            if (pkg != "com.xingin.xhs" || window.packageName != pkg || !c.visualComplete ||
-                c.ownAppInFront || c.systemInFront || c.keyboardShown != false ||
-                c.partial || c.truncated || unavailable(c) || secretFieldBounds(c.windows).isNotEmpty() ||
-                !availability().ok || cancelled(gen)) return false
+            if (pkg != "com.xingin.xhs" || window.packageName != pkg) return false
+            stage("visual_completeness")
+            if (!c.visualComplete) return false
+            stage("foreground_context")
+            if (c.ownAppInFront || c.systemInFront || c.keyboardShown != false) return false
+            stage("tree_completeness")
+            if (c.partial || c.truncated || unavailable(c)) return false
+            stage("privacy_check")
+            if (secretFieldBounds(c.windows).isNotEmpty() || !availability().ok || cancelled(gen)) return false
             if (PhoneControl.peek()?.policies()?.denyPackages?.let { pkg !in it } != true) return false
             val titles = c.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(window.root, c.screen.height)
             if (ProtectedPages.isProtected(pkg, titles)) return false
@@ -294,13 +301,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         }
         fun target(c: Capture): IndexedElement? {
             if (!allowed(c)) return null
+            stage("image_identity")
             val entry = ScreenFormat.index(c.windows).singleOrNull {
                 it.fullText.startsWith("图片,第") || it.fullText.startsWith("图片，第")
             } ?: return null
+            stage("image_geometry")
             val box = entry.bounds
             if (box.isEmpty || box.width < 100 || box.height < 100 ||
-                box.intersect(c.screen) != box ||
-                c.visualOcclusions.any { !it.intersect(box).isEmpty }) return null
+                box.intersect(c.screen) != box) return null
+            stage("image_occlusion")
+            if (c.visualOcclusions.any { !it.intersect(box).isEmpty }) return null
             return entry
         }
         stage("initial_window_or_target")
