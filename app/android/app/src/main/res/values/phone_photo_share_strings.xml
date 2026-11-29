@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="photo_share_loading">Reading your shared image…</string>
+    <string name="photo_share_approve">Use this image for the next image request</string>
+    <string name="photo_share_cancel">Cancel</string>
+    <string name="photo_share_error">Could not read this image, or it is too large. Share another image.</string>
+    <string name="photo_share_review">Review the whole image. After confirmation, the next explicit image request within 90 seconds sends this file to your connected AI. No screen is captured. Return to the Xiaohongshu note, then request its image. Stopping phone control or turning off the screen revokes it.</string>
+    <string name="photo_share_confirmed">Confirmed. Return to Xiaohongshu and request the image.</string>
+</resources>

@@ -698,5 +698,7 @@
   "phoneIosServiceHint": "Starts on demand after approval and stops when the task ends, closing the system’s “Automation Running” indicator.",
   "phoneIosSetupHint": "Keep LocalDevVPN connected. On first use, allow control for 30 minutes.",
   "phoneIosReturnHint": "Return to this conversation when the task finishes, then stop the phone-control service.",
-  "phoneIosNeedsSetup": "The runner is not ready. Check the local engine and developer setup."
+  "phoneIosNeedsSetup": "The runner is not ready. Check the local engine and developer setup.",
+  "phoneLegacyPhotoConsentTitle": "Screen capture consent (diagnostics only)",
+  "phoneLegacyPhotoConsentSummary": "Android 10 cannot verify every overlay, so automatic screenshots are not sent. Share an image from your gallery to DSH, review and confirm it, then return to Xiaohongshu."
 }

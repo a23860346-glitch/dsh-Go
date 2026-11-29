@@ -186,13 +186,8 @@ class LegacyNotePhotoService : Service() {
                 if (frame.width != size.x || frame.height != size.y) return null
                 val plane = frame.planes.singleOrNull() ?: return null
                 if (plane.pixelStride != 4) return null
-                val pixels = plane.buffer
-                val colors = IntArray(crop.width * crop.height)
-                for (y in 0 until crop.height) for (x in 0 until crop.width) {
-                    val at = (crop.top + y) * plane.rowStride + (crop.left + x) * plane.pixelStride
-                    colors[y * crop.width + x] = Color.rgb(pixels.get(at).toInt() and 255,
-                        pixels.get(at + 1).toInt() and 255, pixels.get(at + 2).toInt() and 255)
-                }
+                val colors = LegacyPhotoPixels.crop(plane.buffer, size.x, size.y,
+                    plane.rowStride, plane.pixelStride, crop) ?: return null
                 // Secure layers remain black; do not return empty/flat frames.
                 var min = 255
                 var max = 0
@@ -216,6 +211,9 @@ class LegacyNotePhotoService : Service() {
                     } finally { if (scaled !== bitmap) scaled.recycle() }
                 } finally { bitmap.recycle() }
             } finally { frame.close() }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return null
         } catch (_: Exception) { return null }
         finally {
             runCatching { display?.release() }
@@ -246,6 +244,7 @@ class LegacyNotePhotoService : Service() {
     companion object {
         @Volatile private var instance: LegacyNotePhotoService? = null
         internal val ready: Boolean get() = instance?.let { !it.ended.get() && !it.used.get() } == true
+        @Deprecated("API 29 cannot attest display pixel sources; use an explicit local image share", level = DeprecationLevel.ERROR)
         internal fun takeOne(screen: Box, crop: Box, timeout: Long): ByteArray? =
             instance?.take(screen, crop, timeout)
     }

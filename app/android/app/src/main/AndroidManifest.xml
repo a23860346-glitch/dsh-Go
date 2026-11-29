@@ -292,6 +292,15 @@
                 android:value="User-enabled companion conversation and inline replies" />
         </service>
         <!-- Explicit local consent for a single Android 10 public-note photo. -->
+        <activity android:name=".phone.a11y.LegacyNotePhotoShare" android:exported="true"
+            android:label="${appLabel}" android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
         <activity android:name=".phone.a11y.LegacyNotePhotoConsent" android:exported="false"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".phone.a11y.LegacyNotePhotoService" android:exported="false"

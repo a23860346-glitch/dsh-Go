@@ -411,8 +411,8 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                     ListPageRow(
                       key: const ValueKey('legacy-note-photo-consent'),
                       icon: AppIcons.readScreen,
-                      title: '小红书单次截图授权',
-                      subtitle: '本人确认后 90 秒内允许一次图片读取，可随时停止。授权后返回小红书笔记。',
+                      title: context.l10n.phoneLegacyPhotoConsentTitle,
+                      subtitle: context.l10n.phoneLegacyPhotoConsentSummary,
                       subtitleMaxLines: 3,
                       onTap: _authorizeLegacyPhoto,
                     ),

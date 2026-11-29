@@ -23,6 +23,7 @@ import io.github.ccch1mneyyy.dsh_app.MainActivity
 import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.notify.LiveActivity
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.LegacySharedPhoto
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.MlKitLocalOcr
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundControl
@@ -386,6 +387,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             prefs.edit().putBoolean(K_ENABLED, enabled).apply()
         }
         if (!enabled) {
+            LegacySharedPhoto.clear()
             // l10n:keep agent stop reason
             sessions.stopAll("手机操控已关闭")
             retireSkills()
@@ -623,7 +625,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             else sessions.task(taskId) ?: return false
         val state = record.tasks.snapshot()
         if (taskId != null && state.id != taskId) return false
-        return sessions.stop(record, state, reason)
+        return sessions.stop(record, state, reason).also { if (it) LegacySharedPhoto.clear() }
     }
 
     /** A notification's 停止操作: only the task it was shown for, and only while that task still runs. */
@@ -635,7 +637,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     /** Exact owner only: a stopped, ended or replaced one is refused, never redirected to another task. */
     private fun stopOwner(task: PhoneTasks, owner: PhoneTasks.Owner, reason: String): Boolean {
         val record = sessions.task(owner.taskId)?.takeIf { it.tasks === task } ?: return false
-        return sessions.stop(record, owner, reason)
+        return sessions.stop(record, owner, reason).also { if (it) LegacySharedPhoto.clear() }
     }
     fun retryTaskCleanup(taskId: Long): Boolean = sessions.retryCleanup(taskId)
     fun resumeTask(taskId: Long): Boolean {
@@ -1073,7 +1075,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     override fun shownControls(): TaskControls? =
         displaySelection.controls { task, owner, reason -> stopOwner(task, owner, reason) }
 
-    override fun onStopAllRequested(reason: String, source: PhoneTasks.StopSource) { shell.cancelAll(); selfCheck.stop(); sessions.stopAll(reason, source) }
+    override fun onStopAllRequested(reason: String, source: PhoneTasks.StopSource) { LegacySharedPhoto.clear(); shell.cancelAll(); selfCheck.stop(); sessions.stopAll(reason, source) }
 
     override fun onAccessibilityChanged(connected: Boolean) = emitStatus()
 

@@ -448,6 +448,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             confirmCard?.root?.visibility = v
             handoffCard?.root?.visibility = v
             screen?.setHidden(captureHidden)
+            awake?.visibility = v
             beam.setHidden(captureHidden || passThrough)
         }
         return hide && (pill != null || confirmCard != null || handoffCard != null || screen != null || beam.attached)
@@ -1797,7 +1798,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             awake = null
             return
         }
-        val v = View(service)
+        val v = View(service).apply { visibility = if (captureHidden) View.INVISIBLE else View.VISIBLE }
         val lp = WindowManager.LayoutParams(
             1,
             1,
@@ -1924,7 +1925,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
     )
 
     /** Every window of this control, the beam's included. */
-    private fun ownRoots(): List<View> = windows().map { it.first } + listOfNotNull(beam.root.takeIf { beam.attached })
+    private fun ownRoots(): List<View> = windows().map { it.first } + listOfNotNull(beam.root.takeIf { beam.attached }, awake)
 
     /** Main-thread identity check, including invisible roots during a display capture. */
     internal fun ownsWindow(windowId: Int): Boolean = windowId >= 0 && ownRoots().any { root ->
