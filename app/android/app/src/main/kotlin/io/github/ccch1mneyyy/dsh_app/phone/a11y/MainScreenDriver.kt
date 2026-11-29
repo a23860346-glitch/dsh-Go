@@ -208,14 +208,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     left < 900 -> text.append("\n提示：读屏用时过长，这次没有附截图。")
                     Build.VERSION.SDK_INT == 29 && image -> {
                         // User-authorized single photo, not a coordinate-action witness.
-                        val photo = legacyNotePhoto(cap, snap, generation, minOf(left - 300, 2_500))
+                        var photoStage = "eligibility"
+                        val photo = legacyNotePhoto(cap, snap, generation, minOf(left - 300, 2_500)) { photoStage = it }
                         if (photo != null) {
                             bytes = photo
                             mime = "image/jpeg"
                             imageReadPackages = setOf("com.xingin.xhs")
                             text.append("\n已附本次授权的小红书图片区域。仅供阅读，不支持截图坐标点击。")
                         } else {
-                            text.append("\n提示：Android 10 单次图片截图未返回。请在小红书图片笔记内，通过快捷设置「小红书单次截图」授权后重新请求；不完整或敏感页面不截图。")
+                            text.append("\n提示：Android 10 单次图片截图未返回（诊断阶段：$photoStage）。请在小红书图片笔记内，通过应用内单次截图授权后重新请求；不完整或敏感页面不截图。")
                         }
                     }
                     else -> {
@@ -274,7 +275,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
      * and stable, complete accessibility observations around the capture.
      * Never turn a legacy crop into an actionable coordinate observation.
      */
-    private fun legacyNotePhoto(cap: Capture, snap: Snapshot, gen: Long, budgetMs: Long): ByteArray? {
+    private fun legacyNotePhoto(cap: Capture, snap: Snapshot, gen: Long, budgetMs: Long, stage: (String) -> Unit): ByteArray? {
         if (!LegacyNotePhotoService.ready || snap.protectedPage || snap.ownApp ||
             snap.hidden || snap.unreadable || cancelled(gen) || budgetMs < 900) return null
         fun allowed(c: Capture): Boolean {
@@ -302,21 +303,28 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 c.visualOcclusions.any { !it.intersect(box).isEmpty }) return null
             return entry
         }
+        stage("initial_window_or_target")
         val original = target(cap) ?: return null
         val deadline = SystemClock.uptimeMillis() + budgetMs
         try {
+            stage("overlay_hide")
             overlay.hideForCaptureWithReceipt() ?: return null
+            stage("before_window_or_target")
             val before = capture(minOf(500, (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1)))
             try {
                 val first = target(before) ?: return null
                 if (first.fingerprint != original.fingerprint || before.screen != cap.screen) return null
+                stage("capture_budget")
                 val transitions = visual.transitions()
                 val remaining = deadline - SystemClock.uptimeMillis() - 500
                 if (remaining <= 0) return null
+                stage("image_acquisition")
                 val jpeg = LegacyNotePhotoService.takeOne(before.screen, first.bounds, remaining) ?: return null
+                stage("after_window_or_target")
                 val after = capture(minOf(500, (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1)))
                 try {
                     val last = target(after) ?: return null
+                    stage("final_consistency")
                     return jpeg.takeIf {
                         SystemClock.uptimeMillis() < deadline && latest === snap &&
                             visual.transitions() == transitions && after.screen == before.screen &&
