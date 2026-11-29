@@ -28,17 +28,14 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.view.Display
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.Semaphore
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
-
-internal data class LegacyPhotoResult(val bytes: ByteArray?, val code: String)
 
 /** Experimental API 29 only. Consent is local, short-lived, single-use.
  * No remote entry point for granting capture. No capture outside an explicit image request.
@@ -159,90 +156,67 @@ class LegacyNotePhotoService : Service() {
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     @Suppress("DEPRECATION")
-    private fun take(screen: Box, crop: Box, timeout: Long, cancelled: () -> Boolean): LegacyPhotoResult {
-        fun fail(code: String) = LegacyPhotoResult(null, code)
-        if (Looper.myLooper() == Looper.getMainLooper()) return fail("E05_WRONG_THREAD")
-        if (ended.get() || !unlocked() || cancelled()) return fail("E01_REVOKED_OR_CANCELLED")
-        if (timeout <= 0) return fail("E05_BUDGET")
-        if (!used.compareAndSet(false, true)) return fail("E01_USED")
-        val deadline = SystemClock.uptimeMillis() + timeout
+    private fun take(screen: Box, crop: Box, timeout: Long): ByteArray? {
+        if (Looper.myLooper() == Looper.getMainLooper() || ended.get() || !unlocked() ||
+            timeout <= 0 || !used.compareAndSet(false, true)) return null
         var thread: HandlerThread? = null
         var reader: ImageReader? = null
         var display: VirtualDisplay? = null
         try {
-            val capture = projection ?: return fail("E01_NO_PROJECTION")
+            val capture = projection ?: return null
             val size = Point()
             getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-                ?.getRealSize(size) ?: return fail("E03_DISPLAY")
+                ?.getRealSize(size) ?: return null
             if (screen.left != 0 || screen.top != 0 || screen.width != size.x || screen.height != size.y ||
                 size.x.toLong() * size.y > 8_000_000L || crop.isEmpty || crop.intersect(screen) != crop)
-                return fail("E03_GEOMETRY")
+                return null
             val worker = HandlerThread("legacy-note-photo").apply { start() }
             thread = worker
             val handler = Handler(worker.looper)
             val source = ImageReader.newInstance(size.x, size.y, PixelFormat.RGBA_8888, 2)
             reader = source
-            val available = Semaphore(0)
-            source.setOnImageAvailableListener({
-                if (available.availablePermits() == 0) available.release()
-            }, handler)
+            val latch = CountDownLatch(1)
+            source.setOnImageAvailableListener({ latch.countDown() }, handler)
             display = capture.createVirtualDisplay("single-note-photo", size.x, size.y,
                 resources.configuration.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 source.surface, null, handler)
-            var flat = false
-            while (SystemClock.uptimeMillis() < deadline) {
-                if (ended.get() || !unlocked() || cancelled()) return fail("E07_CONTEXT_CHANGED")
-                val left = deadline - SystemClock.uptimeMillis()
-                if (left <= 0) break
-                if (!available.tryAcquire(minOf(left, 120), TimeUnit.MILLISECONDS)) continue
-                if (ended.get() || !unlocked() || cancelled()) return fail("E07_CONTEXT_CHANGED")
-                val frame = source.acquireLatestImage() ?: continue
+            if (!latch.await(timeout, TimeUnit.MILLISECONDS) || ended.get() || !unlocked()) return null
+            val frame = source.acquireLatestImage() ?: return null
+            try {
+                if (frame.width != size.x || frame.height != size.y) return null
+                val plane = frame.planes.singleOrNull() ?: return null
+                if (plane.pixelStride != 4) return null
+                val pixels = plane.buffer
+                val colors = IntArray(crop.width * crop.height)
+                for (y in 0 until crop.height) for (x in 0 until crop.width) {
+                    val at = (crop.top + y) * plane.rowStride + (crop.left + x) * plane.pixelStride
+                    colors[y * crop.width + x] = Color.rgb(pixels.get(at).toInt() and 255,
+                        pixels.get(at + 1).toInt() and 255, pixels.get(at + 2).toInt() and 255)
+                }
+                // Secure layers remain black; do not return empty/flat frames.
+                var min = 255
+                var max = 0
+                for (i in colors.indices step maxOf(1, colors.size / 1024)) {
+                    val v = colors[i]
+                    val lum = (77 * Color.red(v) + 150 * Color.green(v) + 29 * Color.blue(v)) shr 8
+                    min = minOf(min, lum)
+                    max = maxOf(max, lum)
+                }
+                if (max < 12 || max - min < 6 || ended.get() || !unlocked()) return null
+                val bitmap = Bitmap.createBitmap(colors, crop.width, crop.height, Bitmap.Config.ARGB_8888)
                 try {
-                    if (frame.width != size.x || frame.height != size.y) return fail("E03_FRAME_SIZE")
-                    val plane = frame.planes.singleOrNull() ?: return fail("E05_PLANES")
-                    if (plane.pixelStride != 4) return fail("E05_PIXEL_FORMAT")
-                    val pixels = plane.buffer
-                    val colors = IntArray(crop.width * crop.height)
-                    for (y in 0 until crop.height) {
-                        if (y % 64 == 0 && (ended.get() || !unlocked() || cancelled() ||
-                                SystemClock.uptimeMillis() >= deadline)) return fail("E07_CAPTURE_INTERRUPTED")
-                        for (x in 0 until crop.width) {
-                            val at = (crop.top + y) * plane.rowStride + (crop.left + x) * plane.pixelStride
-                            colors[y * crop.width + x] = Color.rgb(pixels.get(at).toInt() and 255,
-                                pixels.get(at + 1).toInt() and 255, pixels.get(at + 2).toInt() and 255)
-                        }
-                    }
-                    // Do not return empty, flat, or black secure layers. Await another
-                    // frame only within this same single attempt and unchanged context.
-                    var min = 255
-                    var max = 0
-                    for (i in colors.indices step maxOf(1, colors.size / 1024)) {
-                        val v = colors[i]
-                        val lum = (77 * Color.red(v) + 150 * Color.green(v) + 29 * Color.blue(v)) shr 8
-                        min = minOf(min, lum)
-                        max = maxOf(max, lum)
-                    }
-                    if (max < 12 || max - min < 6) { flat = true; continue }
-                    if (ended.get() || !unlocked() || cancelled()) return fail("E07_CONTEXT_CHANGED")
-                    val bitmap = Bitmap.createBitmap(colors, crop.width, crop.height, Bitmap.Config.ARGB_8888)
+                    val scale = minOf(1f, 1300f / maxOf(bitmap.width, bitmap.height))
+                    val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bitmap,
+                        (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                        (bitmap.height * scale).roundToInt().coerceAtLeast(1), true) else bitmap
                     try {
-                        val scale = minOf(1f, 1300f / maxOf(bitmap.width, bitmap.height))
-                        val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bitmap,
-                            (bitmap.width * scale).roundToInt().coerceAtLeast(1),
-                            (bitmap.height * scale).roundToInt().coerceAtLeast(1), true) else bitmap
-                        try {
-                            val out = ByteArrayOutputStream()
-                            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)) return fail("E05_ENCODE")
-                            if (ended.get() || !unlocked() || cancelled() || SystemClock.uptimeMillis() >= deadline)
-                                return fail("E07_CAPTURE_INTERRUPTED")
-                            return LegacyPhotoResult(out.toByteArray(), "OK")
-                        } finally { if (scaled !== bitmap) scaled.recycle() }
-                    } finally { bitmap.recycle() }
-                } finally { frame.close() }
-            }
-            return fail(if (flat) "E06_FLAT_FRAME" else "E05_FRAME_TIMEOUT")
-        } catch (_: SecurityException) { return fail("E05_PROJECTION_DENIED") }
-        catch (_: Exception) { return fail("E05_CAPTURE_EXCEPTION") }
+                        val out = ByteArrayOutputStream()
+                        if (!scaled.compress(Bitmap.CompressFormat.JPEG, 82, out) || ended.get() || !unlocked()) return null
+                        return out.toByteArray()
+                    } finally { if (scaled !== bitmap) scaled.recycle() }
+                } finally { bitmap.recycle() }
+            } finally { frame.close() }
+        } catch (_: Exception) { return null }
         finally {
             runCatching { display?.release() }
             runCatching { reader?.close() }
@@ -272,7 +246,7 @@ class LegacyNotePhotoService : Service() {
     companion object {
         @Volatile private var instance: LegacyNotePhotoService? = null
         internal val ready: Boolean get() = instance?.let { !it.ended.get() && !it.used.get() } == true
-        internal fun takeOne(screen: Box, crop: Box, timeout: Long, cancelled: () -> Boolean): LegacyPhotoResult =
-            instance?.take(screen, crop, timeout, cancelled) ?: LegacyPhotoResult(null, "E01_NOT_READY")
+        internal fun takeOne(screen: Box, crop: Box, timeout: Long): ByteArray? =
+            instance?.take(screen, crop, timeout)
     }
 }
