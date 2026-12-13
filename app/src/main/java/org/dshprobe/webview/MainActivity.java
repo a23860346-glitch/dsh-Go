@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
                 @Override public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError e){if(req.isForMainFrame()&&active&&g==generation)finishRun("load_error",String.valueOf(e.getErrorCode()));}
                 @Override public void onReceivedHttpError(WebView v,WebResourceRequest req,WebResourceResponse e){if(req.isForMainFrame()&&active&&g==generation&&e.getStatusCode()>=400)finishRun("http_error",String.valueOf(e.getStatusCode()));}
                 @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(active&&g==generation)finishRun("renderer_gone","WebView renderer exited");return true;}
-                @Override public void onPageFinished(WebView v,String u){if(!active||g!=generation||loaded||(!local&&!page(Uri.parse(u))))return;loaded=true;main.postDelayed(()->observeFirst(g),700);}
+                @Override public void onPageFinished(WebView v,String u){if(!active||g!=generation||loaded)return;if(!local){Uri address=Uri.parse(u);String p=address.getPath();if(!page(address)||p==null||!(p.startsWith("/explore/")||p.startsWith("/discovery/item/")||p.startsWith("/note/")))return;}loaded=true;main.postDelayed(()->observeFirst(g),700);}
             });
             main.postDelayed(()->{if(active&&g==generation)finishRun("timeout","30 秒内未完成");},30000);
             if(local)view.loadDataWithBaseURL("https://probe.invalid/",FIXTURE,"text/html","UTF-8",null);else view.loadUrl(url);
