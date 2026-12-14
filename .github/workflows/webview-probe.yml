@@ -33,7 +33,8 @@ jobs:
           javac --release 8 -encoding UTF-8 -classpath "$android" -d build/classes app/src/main/java/org/dshprobe/webview/MainActivity.java
           jar cf build/classes.jar -C build/classes .
           "$bt/d8" --min-api 29 --lib "$android" --output build/dex build/classes.jar
-          "$bt/aapt2" link -I "$android" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 35 --version-code 1 --version-name 0.1 -o build/unsigned.apk
+          "$bt/aapt2" compile --dir app/src/main/res -o build/res.zip
+          "$bt/aapt2" link -I "$android" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 35 --version-code 2 --version-name 0.2 -o build/unsigned.apk build/res.zip
           jar uf build/unsigned.apk -C build/dex classes.dex
           "$bt/zipalign" -f 4 build/unsigned.apk build/aligned.apk
           keytool -genkeypair -keystore build/probe-debug.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Independent Probe Debug,O=Android,C=US"
