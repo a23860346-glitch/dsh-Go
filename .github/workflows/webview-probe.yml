@@ -34,15 +34,15 @@ jobs:
           jar cf build/classes.jar -C build/classes .
           "$bt/d8" --min-api 29 --lib "$android" --output build/dex build/classes.jar
           "$bt/aapt2" compile --dir app/src/main/res -o build/res.zip
-          "$bt/aapt2" link -I "$android" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 35 --version-code 6 --version-name 0.6 -o build/unsigned.apk build/res.zip
+          "$bt/aapt2" link -I "$android" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 29 --target-sdk-version 35 --version-code 7 --version-name 0.6.1 -o build/unsigned.apk build/res.zip
           jar uf build/unsigned.apk -C build/dex classes.dex
           "$bt/zipalign" -f 4 build/unsigned.apk build/aligned.apk
           keytool -genkeypair -keystore build/probe-debug.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Independent Probe Debug,O=Android,C=US"
-          "$bt/apksigner" sign --ks build/probe-debug.jks --ks-pass pass:android --key-pass pass:android --out "$out/webview-probe-v0.6.apk" build/aligned.apk
-          "$bt/apksigner" verify --verbose "$out/webview-probe-v0.6.apk"
-          "$bt/aapt2" dump badging "$out/webview-probe-v0.6.apk"
+          "$bt/apksigner" sign --ks build/probe-debug.jks --ks-pass pass:android --key-pass pass:android --out "$out/webview-probe-v0.6.1.apk" build/aligned.apk
+          "$bt/apksigner" verify --verbose "$out/webview-probe-v0.6.1.apk"
+          "$bt/aapt2" dump badging "$out/webview-probe-v0.6.1.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: webview-probe-v0.6-debug
-          path: app/build/outputs/apk/debug/webview-probe-v0.6.apk
+          name: webview-probe-v0.6.1-debug
+          path: app/build/outputs/apk/debug/webview-probe-v0.6.1.apk
           if-no-files-found: error

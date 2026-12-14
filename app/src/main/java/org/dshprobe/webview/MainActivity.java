@@ -192,7 +192,7 @@ public class MainActivity extends Activity {
         "var tm=labels.match(/(?:共|查看全部)\\s*(\\d+)\\s*条评论/);" +
         "var gateModal=Array.prototype.slice.call(document.querySelectorAll('.login-container,[class*=\"login-modal\"],[class*=\"captcha\"]')).some(function(el){return el.offsetWidth>60&&el.offsetHeight>60;});" +
         "var gateText=/请先登录|登录后查看|登录即可查看|登录后查看更多|请在小红书App内查看|安全验证|访问受限|滑动验证|图形验证码|异常访问|sign in to view|verify you are human/i.test(labels);" +
-        "var appWall=/打开\\s*(?:小红书|App)\\s*查看(?:全部|更多)?(?:\\s*\\d*\\s*条)?评论/i.test(labels);" +
+        "var appWall=/打开\\s*(?:小红书(?:\\s*App)?|App)\\s*[,，:：]?\\s*查看\\s*(?:全部|更多)?\\s*(?:精彩\\s*)?(?:\\d+\\s*条\\s*)?评论/i.test(labels);" +
         "var sTag=c&&c.tagName?c.tagName:'unknown';" +
         "var docMax=Math.max(0,Math.round(d.scrollHeight-d.clientHeight));" +
         "var visibleNodes=0;for(var j=0;j<items.length;j++){var rect=items[j].getBoundingClientRect();if(rect.width>0&&rect.height>0&&rect.bottom>0&&rect.top<innerHeight&&rect.right>0&&rect.left<innerWidth)visibleNodes++;}" +
@@ -355,7 +355,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("独立验证 v0.6 · 不影响 DSH");
+        sub.setText("独立验证 v0.6.1 · 不影响 DSH");
         sub.setTextColor(ink);
         sub.setTextSize(12.5f);
         sub.setPadding(0, 0, 0, dp(8));
@@ -405,7 +405,7 @@ public class MainActivity extends Activity {
             new Runnable() {
                 @Override public void run() {
                     ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (c != null) c.setPrimaryClip(ClipData.newPlainText("WebView probe v0.6", status.getText()));
+                    if (c != null) c.setPrimaryClip(ClipData.newPlainText("WebView probe v0.6.1", status.getText()));
                 }
             },
             38,
@@ -1665,7 +1665,7 @@ public class MainActivity extends Activity {
 
         StringBuilder report = new StringBuilder();
         report.append(code)
-            .append("\nversion=0.6")
+            .append("\nversion=0.6.1")
             .append("\ncountKind=").append(isOfflineMode() ? "fixture" : "heuristic_dom_nodes")
             .append("\nmode=").append(modeName())
             .append("\nexitStatus=").append("renderer_gone".equals(code) ? "renderer_gone" : "activity_destroyed".equals(code) ? "activity_destroyed" : "clean_finish")
