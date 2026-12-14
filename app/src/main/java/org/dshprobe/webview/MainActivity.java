@@ -65,7 +65,10 @@ public class MainActivity extends Activity {
     private static final int DECISION_PROMO_OR_CDN_REDIRECT = 3;
     private static final int DECISION_BLOCK = 4;
 
-    private static final int MAX_ROUNDS = 4;
+    private static final int OFFLINE_ROUNDS = 4;
+    private static final int PUBLIC_ROUNDS = 8;
+
+    private int maxRounds() { return isPublicMode() ? PUBLIC_ROUNDS : OFFLINE_ROUNDS; }
     private static final int MAX_NAV_TRAIL = 18;
     private static final int MAX_PROMO_LOGS = 8;
     private static final int MAX_BLOCKED_HOSTS = 5;
@@ -191,6 +194,8 @@ public class MainActivity extends Activity {
         "var gateText=/请先登录|登录后查看|登录即可查看|登录后查看更多|请在小红书App内查看|安全验证|访问受限|滑动验证|图形验证码|异常访问|sign in to view|verify you are human/i.test(labels);" +
         "var appWall=/打开\\s*(?:小红书|App)\\s*查看(?:全部|更多)?(?:\\s*\\d*\\s*条)?评论/i.test(labels);" +
         "var sTag=c&&c.tagName?c.tagName:'unknown';" +
+        "var docMax=Math.max(0,Math.round(d.scrollHeight-d.clientHeight));" +
+        "var visibleNodes=0;for(var j=0;j<items.length;j++){var rect=items[j].getBoundingClientRect();if(rect.width>0&&rect.height>0&&rect.bottom>0&&rect.top<innerHeight&&rect.right>0&&rect.left<innerWidth)visibleNodes++;}" +
         "return {" +
         "ready:document.readyState," +
         "visibility:document.visibilityState," +
@@ -198,6 +203,9 @@ public class MainActivity extends Activity {
         "scrollTop:Math.round(c.scrollTop)," +
         "scrollMax:Math.max(0,Math.round(c.scrollHeight-c.clientHeight))," +
         "docScrollTop:Math.round(d.scrollTop)," +
+        "docScrollMax:docMax," +
+        "bothAtBottom:(c.scrollHeight-c.clientHeight-c.scrollTop<=8)&&(docMax-d.scrollTop<=8)," +
+        "viewportCommentNodes:visibleNodes," +
         "commentCount:cCount," +
         "declaredTotal:tm?parseInt(tm[1],10):-1," +
         "expandLabels:(labels.match(/展开\\s*(?:\\d+\\s*条|更多)(?:回复|评论)/g)||[]).length," +
@@ -275,6 +283,11 @@ public class MainActivity extends Activity {
 
     private final List<Integer> scrollTrack = new ArrayList<Integer>();
     private final List<Integer> scrollMaxTrack = new ArrayList<Integer>();
+    private final List<Integer> docScrollTrack = new ArrayList<Integer>();
+    private final List<Integer> docMaxTrack = new ArrayList<Integer>();
+    private final List<Integer> viewportNodeTrack = new ArrayList<Integer>();
+    private final List<String> bottomTrack = new ArrayList<String>();
+    private String lastEvents = "eventCounts=none";
     private final List<Integer> commentTrack = new ArrayList<Integer>();
     private final List<Integer> expandTrack = new ArrayList<Integer>();
     private final List<String> visibilityTrack = new ArrayList<String>();
@@ -342,7 +355,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("独立验证 v0.5 · 不影响 DSH");
+        sub.setText("独立验证 v0.6 · 不影响 DSH");
         sub.setTextColor(ink);
         sub.setTextSize(12.5f);
         sub.setPadding(0, 0, 0, dp(8));
@@ -392,7 +405,7 @@ public class MainActivity extends Activity {
             new Runnable() {
                 @Override public void run() {
                     ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (c != null) c.setPrimaryClip(ClipData.newPlainText("WebView probe v0.5", status.getText()));
+                    if (c != null) c.setPrimaryClip(ClipData.newPlainText("WebView probe v0.6", status.getText()));
                 }
             },
             38,
@@ -982,6 +995,11 @@ public class MainActivity extends Activity {
         lastBlockDiag = "none";
         scrollTrack.clear();
         scrollMaxTrack.clear();
+        docScrollTrack.clear();
+        docMaxTrack.clear();
+        viewportNodeTrack.clear();
+        bottomTrack.clear();
+        lastEvents = "eventCounts=none";
         commentTrack.clear();
         expandTrack.clear();
         visibilityTrack.clear();
@@ -1002,7 +1020,7 @@ public class MainActivity extends Activity {
         if (targetMode == MODE_LOCKSCREEN) {
             initMsg = "锁屏测试启动中：即将加载本地页面...";
         } else if (targetMode == MODE_PUBLIC_FG) {
-            initMsg = "公开页前台对照测试运行中：请保持当前界面在前台亮屏，等待 4 轮自动滚动完成...";
+            initMsg = "公开页前台对照测试运行中：请保持当前界面在前台亮屏，等待 8 轮自动滚动完成...";
         } else {
             initMsg = "测试启动；切后台执行多轮验证后回本应用查看结果。";
         }
@@ -1341,6 +1359,7 @@ public class MainActivity extends Activity {
                     }
                     scrollTrack.add(o.optInt("scrollTop"));
                     scrollMaxTrack.add(o.optInt("scrollMax"));
+                    recordScrollDiagnostics(o);
                     commentTrack.add(effectiveCommentCount(o));
                     expandTrack.add(o.optInt("expandLabels"));
                     visibilityTrack.add(o.optString("visibility", "unknown"));
@@ -1410,7 +1429,7 @@ public class MainActivity extends Activity {
 
     private void runNextRound(final int g) {
         if (!active || g != generation) return;
-        if (round >= MAX_ROUNDS) {
+        if (round >= maxRounds()) {
             concludeRounds(null);
             return;
         }
@@ -1488,6 +1507,7 @@ public class MainActivity extends Activity {
                     String vis = lastObs.optString("visibility", "unknown");
                     scrollTrack.add(lastObs.optInt("scrollTop"));
                     scrollMaxTrack.add(lastObs.optInt("scrollMax"));
+                    recordScrollDiagnostics(lastObs);
                     commentTrack.add(effectiveCommentCount(lastObs));
                     expandTrack.add(lastObs.optInt("expandLabels"));
                     visibilityTrack.add(vis);
@@ -1500,7 +1520,7 @@ public class MainActivity extends Activity {
                     if (!stepPaused && !paused && "visible".equals(vis)) foregroundRounds++;
 
                     commitCheckpoint(activeState, "r" + round + "_post_obs_ok");
-                    String progress = "进行中 mode=" + modeName() + " round=" + round + "/" + MAX_ROUNDS +
+                    String progress = "进行中 mode=" + modeName() + " round=" + round + "/" + maxRounds() +
                         " scrollTrack=" + joinInts(scrollTrack) +
                         " commentTrack=" + joinInts(commentTrack);
                     if (mode == MODE_PUBLIC_FG) status.setText(progress);
@@ -1515,7 +1535,7 @@ public class MainActivity extends Activity {
                         }
                     }
 
-                    if (round >= MAX_ROUNDS) {
+                    if (round >= maxRounds()) {
                         concludeRounds(lastObs);
                     } else {
                         runNextRound(g);
@@ -1525,6 +1545,14 @@ public class MainActivity extends Activity {
                 }
             }
         });
+    }
+
+    private void recordScrollDiagnostics(JSONObject o) {
+        docScrollTrack.add(o.optInt("docScrollTop", -1));
+        docMaxTrack.add(o.optInt("docScrollMax", -1));
+        viewportNodeTrack.add(o.optInt("viewportCommentNodes", -1));
+        bottomTrack.add(o.optBoolean("bothAtBottom") ? "Y" : "N");
+        lastEvents = formatEventSummary(o);
     }
 
     private String formatEventSummary(JSONObject o) {
@@ -1550,18 +1578,19 @@ public class MainActivity extends Activity {
 
         String code;
         if (mode == MODE_OFFLINE_BG) {
-            code = (pausedRounds == MAX_ROUNDS && scrollMoved && cInit == 6 && cFinal == 24) ? "offline_background_pass" : "offline_inconclusive";
+            code = (pausedRounds == maxRounds() && scrollMoved && cInit == 6 && cFinal == 24) ? "offline_background_pass" : "offline_inconclusive";
         } else if (mode == MODE_LOCKSCREEN) {
-            if (lockedRounds == MAX_ROUNDS && scrollMoved && cInit == 6 && cFinal == 24) code = "lockscreen_background_pass";
+            if (lockedRounds == maxRounds() && scrollMoved && cInit == 6 && cFinal == 24) code = "lockscreen_background_pass";
             else if (lockedRounds > 0 && (scrollMoved || cDelta > 0)) code = "lockscreen_partial";
             else code = "lockscreen_inconclusive";
         } else if (mode == MODE_PUBLIC_FG) {
-            if (foregroundRounds < MAX_ROUNDS) code = "public_foreground_interrupted";
+            if (foregroundRounds < maxRounds()) code = "public_foreground_interrupted";
             else if (scrollMoved && cDelta > 0) code = "public_foreground_comment_nodes_increased";
             else code = "public_foreground_dom_observed";
         } else {
             if (pausedRounds == 0) code = "public_foreground_only";
-            else if (pausedRounds == MAX_ROUNDS && scrollMoved && cDelta > 0) code = "public_background_comment_nodes_increased";
+            else if (pausedRounds < maxRounds()) code = "public_background_interrupted";
+            else if (scrollMoved && cDelta > 0) code = "public_background_comment_nodes_increased";
             else code = "public_background_dom_observed";
         }
 
@@ -1636,24 +1665,30 @@ public class MainActivity extends Activity {
 
         StringBuilder report = new StringBuilder();
         report.append(code)
-            .append("\nversion=0.5")
+            .append("\nversion=0.6")
             .append("\ncountKind=").append(isOfflineMode() ? "fixture" : "heuristic_dom_nodes")
             .append("\nmode=").append(modeName())
             .append("\nexitStatus=").append("renderer_gone".equals(code) ? "renderer_gone" : "activity_destroyed".equals(code) ? "activity_destroyed" : "clean_finish")
             .append("\nintentionalBgSwitch=").append(intentionalBg)
             .append("\nprevCrash=").append(prevCrashDiag)
-            .append("\nrounds=").append(round).append("/").append(MAX_ROUNDS)
-            .append("\nforegroundRounds=").append(foregroundRounds).append("/").append(MAX_ROUNDS)
-            .append("\npausedRounds=").append(pausedRounds).append("/").append(MAX_ROUNDS)
-            .append("\nlockedOrScreenOffRounds=").append(lockedRounds).append("/").append(MAX_ROUNDS)
+            .append("\nrounds=").append(round).append("/").append(maxRounds())
+            .append("\nforegroundRounds=").append(foregroundRounds).append("/").append(maxRounds())
+            .append("\npausedRounds=").append(pausedRounds).append("/").append(maxRounds())
+            .append("\nlockedOrScreenOffRounds=").append(lockedRounds).append("/").append(maxRounds())
             .append("\nscrollTrack=").append(joinInts(scrollTrack))
             .append("\nscrollMaxTrack=").append(joinInts(scrollMaxTrack))
             .append("\ncommentTrack=").append(joinInts(commentTrack))
             .append("\nexpandTrack=").append(joinInts(expandTrack))
             .append("\nvisibilityTrack=").append(joinStrings(visibilityTrack, "->"))
+            .append("\ndocScrollTrack=").append(joinInts(docScrollTrack))
+            .append("\ndocMaxTrack=").append(joinInts(docMaxTrack))
+            .append("\nviewportNodeTrack=").append(joinInts(viewportNodeTrack))
+            .append("\nbottomTrack=").append(joinStrings(bottomTrack, "->"))
+            .append("\n").append(lastEvents)
+            .append("\ndeclaredTotal=").append(declaredTotal)
+            .append("\nappOnlyCommentWall=").append(appOnlyCommentWall)
             .append("\nmemStart=").append(memStartDiag)
             .append("\nmemEnd=").append(memEndDiag)
-            .append("\nbreadcrumbs=").append(joinStrings(breadcrumbs, " -> "))
             .append("\nsuppressedAppSchemes=").append(suppressedAppSchemes)
             .append("\nsuppressedPromoRedirects=").append(suppressedPromoRedirects)
             .append("\npromoRedirectLogs=").append(joinStrings(promoRedirectLogs, " | "))
@@ -1673,6 +1708,7 @@ public class MainActivity extends Activity {
             report.append("\n").append(lastBlockDiag);
         }
 
+        report.append("\nbreadcrumbs=").append(joinStrings(breadcrumbs, " -> "));
         String text = report.toString();
         status.setText(text);
         prefs().edit().putString(KEY_RESULT, text).commit();
