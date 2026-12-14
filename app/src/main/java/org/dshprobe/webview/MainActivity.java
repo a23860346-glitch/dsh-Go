@@ -1,6 +1,7 @@
 package org.dshprobe.webview;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.KeyguardManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -11,9 +12,11 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.Process;
 import android.os.SystemClock;
 import android.text.method.ScrollingMovementMethod;
 import android.util.Base64;
@@ -37,7 +40,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONObject;
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.FileReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -52,6 +57,7 @@ public class MainActivity extends Activity {
     private static final int MODE_OFFLINE_BG = 0;
     private static final int MODE_PUBLIC_BG = 1;
     private static final int MODE_LOCKSCREEN = 2;
+    private static final int MODE_PUBLIC_FG = 3;
 
     private static final int DECISION_ALLOW = 0;
     private static final int DECISION_SUPPRESS_APP_SCHEME = 1;
@@ -64,6 +70,7 @@ public class MainActivity extends Activity {
     private static final int MAX_PROMO_LOGS = 8;
     private static final int MAX_BLOCKED_HOSTS = 5;
     private static final int MAX_LOCK_POLLS = 20;
+    private static final int MAX_BREADCRUMBS = 18;
 
     private static final String PREFS_NAME = "dshprobe_state";
     private static final String KEY_RESULT = "result";
@@ -71,6 +78,18 @@ public class MainActivity extends Activity {
     private static final String KEY_LAST_STAGE = "pref_last_stage";
     private static final String KEY_INTENTIONAL_BG = "pref_intentional_bg";
     private static final String KEY_CRASH_SUMMARY = "pref_crash_summary";
+    private static final String KEY_PREV_PID = "pref_prev_pid";
+    private static final String KEY_PREV_STOPPED = "pref_prev_stopped";
+    private static final String KEY_PREV_MAX_TRIM = "pref_prev_max_trim";
+    private static final String KEY_PREV_LOW_MEM = "pref_prev_low_mem";
+    private static final String KEY_PREV_IMPORTANCE = "pref_prev_importance";
+    private static final String KEY_PREV_AVAIL_MB = "pref_prev_avail_mb";
+    private static final String KEY_PREV_THRESH_MB = "pref_prev_thresh_mb";
+    private static final String KEY_PREV_RENDERER_CRASH = "pref_prev_renderer_crash";
+    private static final String KEY_LAST_MEM = "pref_last_mem";
+    private static final String KEY_BREADCRUMBS = "pref_breadcrumbs";
+    private static final String KEY_LAST_NAV_TRAIL = "pref_last_nav_trail";
+
 
     private static boolean crashHandlerInstalled = false;
 
@@ -122,7 +141,7 @@ public class MainActivity extends Activity {
         "<div class='row comment-item'>评论3</div><div class='row comment-item'>评论4</div>" +
         "<div class='row comment-item'>评论5</div><div class='row comment-item'>评论6</div>" +
         "</div><script>" +
-        "window.count=6;window.batches=0;window.handlerRuns=0;window.loadingBatch=false;" +
+        "window.count=6;window.batches=0;window.handlerRuns=0;window.pendingMicro=false;" +
         "document.getElementById('expand').onclick=function(){" +
         "if(this.disabled)return;" +
         "var r=document.getElementById('reply');" +
@@ -130,19 +149,19 @@ public class MainActivity extends Activity {
         "this.disabled=true;this.textContent='已展开回复';window.count+=2;};" +
         "document.getElementById('comments').addEventListener('scroll',function(){" +
         "window.handlerRuns++;var box=this;" +
-        "if(!window.loadingBatch&&box.scrollTop+box.clientHeight>=box.scrollHeight-220&&window.batches<4){" +
-        "window.loadingBatch=true;" +
-        "setTimeout(function(){" +
-        "if(window.batches<4){" +
+        "if(!window.pendingMicro&&box.scrollTop+box.clientHeight>=box.scrollHeight-220&&window.batches<4){" +
+        "window.pendingMicro=true;" +
+        "Promise.resolve().then(function(){" +
+        "window.pendingMicro=false;" +
+        "if(window.batches<4&&box.scrollTop+box.clientHeight>=box.scrollHeight-220){" +
         "window.batches++;var base=(window.batches*4)+3;" +
         "for(var i=0;i<4;i++){var d=document.createElement('div');d.className='row comment-item';d.textContent='评论'+(base+i);box.appendChild(d);}" +
         "window.count+=4;}" +
-        "window.loadingBatch=false;" +
-        "},60);}});" +
+        "});}});" +
         "</script></body></html>";
 
     private static final String INIT_PROBE_COUNTERS_JS =
-        "if(!window.__pInit){window.__pInit=true;window.__nativeScrolls=0;window.__synthScrolls=0;window.__timers=0;window.__rafs=0;" +
+        "if(!window.__pInit){window.__pInit=true;window.__nativeScrolls=0;window.__synthScrolls=0;window.__timers=0;window.__rafs=0;window.__maxTimerLagMs=0;" +
         "window.addEventListener('scroll',function(e){if(e&&e.isTrusted)window.__nativeScrolls++;else window.__synthScrolls++;},true);}";
 
     private static final String PICK_CONTAINER_JS =
@@ -188,6 +207,7 @@ public class MainActivity extends Activity {
         "synthScrolls:window.__synthScrolls||0," +
         "timers:window.__timers||0," +
         "rafs:window.__rafs||0," +
+        "maxTimerLagMs:window.__maxTimerLagMs||0," +
         "appOnlyCommentWall:appWall," +
         "scrollerTag:sTag," +
         "possibleGate:gateText||gateModal||appWall" +
@@ -202,12 +222,15 @@ public class MainActivity extends Activity {
         "if(c!==d&&(c.scrollTop+c.clientHeight>=c.scrollHeight-8)&&(d.scrollHeight-d.clientHeight>d.scrollTop+8)){target=d;before=d.scrollTop;d.scrollBy(0,%d);}" +
         "else{c.scrollBy(0,%d);if(c!==d&&Math.abs(c.scrollTop-before)<2&&(d.scrollHeight-d.clientHeight>d.scrollTop+8)){target=d;before=d.scrollTop;d.scrollBy(0,%d);}}" +
         "if(typeof requestAnimationFrame==='function'){requestAnimationFrame(function(){window.__rafs=(window.__rafs||0)+1;});}" +
+        "var t0=Date.now();" +
         "setTimeout(function(){" +
+        "var lag=Math.max(0,Date.now()-t0);" +
         "window.__timers=(window.__timers||0)+1;" +
+        "if(lag>(window.__maxTimerLagMs||0))window.__maxTimerLagMs=lag;" +
         "if(%s&&(window.__nativeScrolls||0)===prevNative&&target.scrollTop!==before){" +
         "if(target===d){document.dispatchEvent(new Event('scroll',{bubbles:true}));}else{target.dispatchEvent(new Event('scroll'));}" +
         "}" +
-        "},120);" +
+        "},80);" +
         "return true;})()";
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -222,13 +245,17 @@ public class MainActivity extends Activity {
 
     private boolean active;
     private boolean paused;
+    private boolean stopped;
     private boolean loaded;
     private boolean intentionalBg;
+    private boolean sawLowMemory;
+    private int maxTrimLevel;
     private int mode;
     private int generation;
     private int round;
     private int pausedRounds;
     private int lockedRounds;
+    private int foregroundRounds;
     private int suppressedAppSchemes;
     private int suppressedPromoRedirects;
     private int blockedSubCount;
@@ -236,6 +263,10 @@ public class MainActivity extends Activity {
     private int declaredTotal = -1;
     private boolean appOnlyCommentWall;
     private String lastScrollerTag = "unknown";
+    private String currentRunState = "IDLE";
+    private String memStartDiag = "none";
+    private MemSnap lastMemSample;
+    private long lastMemSampleAt;
     private long started;
 
     private String lastLandingDiag = "none";
@@ -249,6 +280,7 @@ public class MainActivity extends Activity {
     private final List<String> visibilityTrack = new ArrayList<String>();
     private final List<String> navTrail = new ArrayList<String>();
     private final List<String> promoRedirectLogs = new ArrayList<String>();
+    private final List<String> breadcrumbs = new ArrayList<String>();
     private final Set<String> blockedSubHosts = new LinkedHashSet<String>();
     private final List<Runnable> pendingTasks = new ArrayList<Runnable>();
 
@@ -263,6 +295,30 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final class MemSnap {
+        int pid;
+        long rssMB = -1;
+        long peakMB = -1;
+        long swapMB = -1;
+        long nativeMB = -1;
+        long javaMB = -1;
+        long sysAvailMB = -1;
+        long sysThreshMB = -1;
+        boolean sysLow;
+        int imp = -1;
+        int trim = 0;
+
+        String format() {
+            return "pid=" + pid +
+                ",rssMB=" + rssMB + "(peak=" + peakMB + ",swap=" + swapMB + ")" +
+                ",nativeMB=" + nativeMB +
+                ",javaMB=" + javaMB +
+                ",sysAvailMB=" + sysAvailMB + "(low=" + sysLow + ",thr=" + sysThreshMB + ")" +
+                ",imp=" + imp +
+                ",trim=" + trim;
+        }
+    }
+
     @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
@@ -270,7 +326,7 @@ public class MainActivity extends Activity {
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(16), dp(16), dp(10));
+        root.setPadding(dp(16), dp(14), dp(16), dp(10));
         root.setBackgroundColor(paper);
         getWindow().setStatusBarColor(paper);
         getWindow().setNavigationBarColor(paper);
@@ -280,20 +336,20 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("小G · 网页实验室");
-        title.setTextSize(23);
+        title.setTextSize(22);
         title.setTextColor(ink);
         title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("独立验证 v0.4 · 不影响 DSH");
+        sub.setText("独立验证 v0.5 · 不影响 DSH");
         sub.setTextColor(ink);
-        sub.setTextSize(13);
-        sub.setPadding(0, 0, 0, dp(10));
+        sub.setTextSize(12.5f);
+        sub.setPadding(0, 0, 0, dp(8));
         root.addView(sub);
 
         status = new TextView(this);
-        status.setTextSize(12.5f);
+        status.setTextSize(12f);
         status.setTextColor(ink);
         status.setPadding(dp(12), dp(10), dp(12), dp(10));
         status.setBackground(rounded(Color.WHITE, 14));
@@ -303,44 +359,45 @@ public class MainActivity extends Activity {
 
         input = new EditText(this);
         input.setSingleLine(true);
-        input.setTextSize(13.5f);
+        input.setTextSize(13f);
         input.setHint("公开分享链接（无需登录，支持粘贴含链接文本）");
         input.setTextColor(ink);
         input.setHintTextColor(Color.rgb(105, 120, 105));
         input.setPadding(dp(12), dp(8), dp(12), dp(8));
         input.setBackground(rounded(Color.WHITE, 12));
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, dp(42));
-        ip.topMargin = dp(10);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, dp(40));
+        ip.topMargin = dp(8);
         root.addView(input, ip);
 
-        addFullButton("1. 本地后台多轮测试（自动返回桌面）", new Runnable() {
-            @Override public void run() { start(MODE_OFFLINE_BG, ""); }
-        });
-        addFullButton("2. 公开网页后台多轮测试", new Runnable() {
-            @Override public void run() { start(MODE_PUBLIC_BG, input.getText().toString().trim()); }
-        });
-        addFullButton("3. 独立锁屏多轮测试（点后按电源键锁屏）", new Runnable() {
-            @Override public void run() { start(MODE_LOCKSCREEN, ""); }
-        });
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(40));
-        rp.topMargin = dp(8);
-        row.addView(makeActionButton("停止测试", new Runnable() {
-            @Override public void run() {
-                if (active) finishRun("cancelled", "reason=user_cancelled");
-            }
-        }), new LinearLayout.LayoutParams(0, -1, 1f));
-        View spacer = new View(this);
-        row.addView(spacer, new LinearLayout.LayoutParams(dp(8), -1));
-        row.addView(makeActionButton("复制最近结果", new Runnable() {
-            @Override public void run() {
-                ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (c != null) c.setPrimaryClip(ClipData.newPlainText("WebView probe v0.4", status.getText()));
-            }
-        }), new LinearLayout.LayoutParams(0, -1, 1f));
-        root.addView(row, rp);
+        addPairedButtonRow(
+            "1. 本地后台多轮",
+            new Runnable() { @Override public void run() { start(MODE_OFFLINE_BG, ""); } },
+            "2. 本地锁屏多轮",
+            new Runnable() { @Override public void run() { start(MODE_LOCKSCREEN, ""); } },
+            40,
+            7
+        );
+        addPairedButtonRow(
+            "3. 公开页前台对照",
+            new Runnable() { @Override public void run() { start(MODE_PUBLIC_FG, input.getText().toString().trim()); } },
+            "4. 公开页后台多轮",
+            new Runnable() { @Override public void run() { start(MODE_PUBLIC_BG, input.getText().toString().trim()); } },
+            40,
+            7
+        );
+        addPairedButtonRow(
+            "停止测试",
+            new Runnable() { @Override public void run() { if (active) finishRun("cancelled", "reason=user_cancelled"); } },
+            "复制最近结果",
+            new Runnable() {
+                @Override public void run() {
+                    ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (c != null) c.setPrimaryClip(ClipData.newPlainText("WebView probe v0.5", status.getText()));
+                }
+            },
+            38,
+            7
+        );
 
         setContentView(root);
         status.setText(buildStartupStatusText());
@@ -358,6 +415,7 @@ public class MainActivity extends Activity {
                     ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
                         .putString(KEY_RUN_STATE, "CRASHED_JAVA")
                         .putString(KEY_CRASH_SUMMARY, summary)
+                        .putInt(KEY_PREV_PID, Process.myPid())
                         .commit();
                 } catch (Throwable ignored) { }
                 if (prev != null) prev.uncaughtException(t, e);
@@ -369,7 +427,7 @@ public class MainActivity extends Activity {
         if (e == null) return "unknown_throwable";
         StringBuilder sb = new StringBuilder();
         sb.append(e.getClass().getSimpleName());
-        if (t != null && t.getName() != null) sb.append("@").append(t.getName());
+        if (t != null && t.getName() != null) sb.append("@").append(sanitizeToken(t.getName(), 24));
         StackTraceElement[] stack = e.getStackTrace();
         int added = 0;
         if (stack != null) {
@@ -379,7 +437,10 @@ public class MainActivity extends Activity {
                 if (cn != null && (cn.startsWith("org.dshprobe.") || cn.startsWith("android.webkit.") || i == 0)) {
                     int dot = cn.lastIndexOf('.');
                     String simple = dot >= 0 ? cn.substring(dot + 1) : cn;
-                    sb.append(added == 0 ? " [" : ";").append(simple).append(".").append(el.getMethodName()).append(":").append(el.getLineNumber());
+                    sb.append(added == 0 ? " [" : ";")
+                        .append(sanitizeToken(simple, 28)).append(".")
+                        .append(sanitizeToken(el.getMethodName(), 24)).append(":")
+                        .append(el.getLineNumber());
                     added++;
                 }
             }
@@ -388,8 +449,79 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    private static String sanitizeToken(String s, int maxLen) {
+        if (s == null) return "none";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length() && sb.length() < maxLen; i++) {
+            char c = s.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '$') {
+                sb.append(c);
+            }
+        }
+        return sb.length() == 0 ? "none" : sb.toString();
+    }
+
     private SharedPreferences prefs() {
         return getApplicationContext().getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+    }
+
+    private MemSnap captureMemSnap() {
+        MemSnap m = new MemSnap();
+        m.pid = Process.myPid();
+        m.trim = maxTrimLevel;
+        try {
+            Runtime rt = Runtime.getRuntime();
+            m.javaMB = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L);
+            m.nativeMB = Debug.getNativeHeapAllocatedSize() / (1024L * 1024L);
+        } catch (Throwable ignored) { }
+
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new FileReader("/proc/self/status"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("VmRSS:")) m.rssMB = parseProcKbToMb(line);
+                else if (line.startsWith("VmPeak:")) m.peakMB = parseProcKbToMb(line);
+                else if (line.startsWith("VmSwap:")) m.swapMB = parseProcKbToMb(line);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (br != null) {
+                try { br.close(); } catch (Throwable ignored) { }
+            }
+        }
+
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                m.sysAvailMB = mi.availMem / (1024L * 1024L);
+                m.sysThreshMB = mi.threshold / (1024L * 1024L);
+                m.sysLow = mi.lowMemory;
+            }
+            ActivityManager.RunningAppProcessInfo proc = new ActivityManager.RunningAppProcessInfo();
+            ActivityManager.getMyMemoryState(proc);
+            m.imp = proc.importance;
+            if (proc.lastTrimLevel > m.trim) m.trim = proc.lastTrimLevel;
+        } catch (Throwable ignored) { }
+        return m;
+    }
+
+    private static long parseProcKbToMb(String line) {
+        int len = line.length();
+        long kb = 0;
+        boolean found = false;
+        for (int i = 0; i < len; i++) {
+            char c = line.charAt(i);
+            if (c >= '0' && c <= '9') {
+                kb = kb * 10L + (c - '0');
+                found = true;
+            } else if (found) {
+                break;
+            }
+        }
+        return found ? (kb / 1024L) : -1L;
     }
 
     private String buildStartupStatusText() {
@@ -399,15 +531,47 @@ public class MainActivity extends Activity {
         String lastStage = sp.getString(KEY_LAST_STAGE, "none");
         boolean wasIntentionalBg = sp.getBoolean(KEY_INTENTIONAL_BG, false);
         String crashInfo = sp.getString(KEY_CRASH_SUMMARY, "none");
+        boolean prevStopped = sp.getBoolean(KEY_PREV_STOPPED, false);
+        int prevTrim = sp.getInt(KEY_PREV_MAX_TRIM, 0);
+        boolean prevLowMem = sp.getBoolean(KEY_PREV_LOW_MEM, false);
+        int prevImp = sp.getInt(KEY_PREV_IMPORTANCE, -1);
+        long prevAvailMB = sp.getLong(KEY_PREV_AVAIL_MB, -1L);
+        long prevThreshMB = sp.getLong(KEY_PREV_THRESH_MB, -1L);
+        boolean prevRendererCrash = sp.getBoolean(KEY_PREV_RENDERER_CRASH, false);
+        String lastMem = sp.getString(KEY_LAST_MEM, "none");
+        String lastCrumbs = sp.getString(KEY_BREADCRUMBS, "none");
+        String lastTrail = sp.getString(KEY_LAST_NAV_TRAIL, "none");
 
         String banner = "";
         if ("CRASHED_JAVA".equals(runState)) {
-            prevCrashDiag = "java_crash:" + crashInfo + " stage=" + lastStage;
-            banner = "[上次运行异常诊断: 捕获到 Java 崩溃] " + crashInfo + "\nstage=" + lastStage + " intentionalBg=" + wasIntentionalBg + "\n---\n";
+            prevCrashDiag = "JAVA_UNCAUGHT_CRASH:" + crashInfo + " stage=" + lastStage;
+            banner = "[上次异常诊断: JAVA_UNCAUGHT_CRASH]\ncrash=" + crashInfo +
+                "\nlastStage=" + lastStage + " intentionalBg=" + wasIntentionalBg +
+                "\nlastMem=" + lastMem +
+                "\nbreadcrumbs=" + lastCrumbs +
+                "\nlastNavTrail=" + lastTrail + "\n---\n";
+            sp.edit().putString(KEY_RUN_STATE, "IDLE").commit();
+        } else if ("RENDERER_GONE".equals(runState)) {
+            String cat = prevRendererCrash ? "WEBVIEW_RENDERER_CRASH_REPORTED" : "WEBVIEW_RENDERER_EXIT_NO_CRASH_REPORTED";
+            prevCrashDiag = cat + " stage=" + lastStage;
+            banner = "[上次异常诊断: " + cat + "]\nlastStage=" + lastStage + " intentionalBg=" + wasIntentionalBg +
+                "\nlastMem=" + lastMem +
+                "\nbreadcrumbs=" + lastCrumbs + "\n---\n";
             sp.edit().putString(KEY_RUN_STATE, "IDLE").commit();
         } else if ("FOREGROUND_LOADING".equals(runState) || "INTENTIONAL_BG_SWITCH".equals(runState) || "BG_ROUND_RUNNING".equals(runState)) {
-            prevCrashDiag = "abnormal_exit:" + runState + " stage=" + lastStage + " intentionalBg=" + wasIntentionalBg;
-            banner = "[上次运行异常诊断: 进程非正常终止（系统回收或 Native 崩溃，非正常完成）]\nlastState=" + runState + " lastStage=" + lastStage + " intentionalBg=" + wasIntentionalBg + "\n---\n";
+            // Android 10 has no authoritative historical process-exit API.
+            // Background/trim callbacks are context, never proof of the cause.
+            String category = "ABRUPT_EXIT_CAUSE_UNKNOWN";
+            boolean memorySignal = prevLowMem || prevTrim == 5 || prevTrim == 10 || prevTrim == 15 ||
+                prevTrim >= 40 || (prevAvailMB > 0 && prevThreshMB > 0 && prevAvailMB <= prevThreshMB);
+            String evidence = "memoryPressureHint=" + memorySignal + ",lastTrim=" + prevTrim + ",importance=" + prevImp;
+            prevCrashDiag = category + "(" + evidence + ",stage=" + lastStage + ")";
+            banner = "[上次异常诊断: " + category + "]\n" + evidence +
+                "\nlastState=" + runState + " lastStage=" + lastStage +
+                "\nintentionalBg=" + wasIntentionalBg + " activityStopped=" + prevStopped +
+                "\nlastMem=" + lastMem +
+                "\nbreadcrumbs=" + lastCrumbs +
+                "\nlastNavTrail=" + lastTrail + "\n---\n";
             sp.edit().putString(KEY_RUN_STATE, "IDLE").commit();
         } else {
             prevCrashDiag = "none";
@@ -415,11 +579,37 @@ public class MainActivity extends Activity {
         return banner + savedResult;
     }
 
-    private void saveRunStateSync(String state, String stage, boolean bgFlag) {
+    private void commitCheckpoint(String state, String subStage) {
+        currentRunState = state;
+        long elapsed = started > 0 ? (SystemClock.elapsedRealtime() - started) : 0L;
+        String crumb = "+" + elapsed + "ms:" + subStage;
+        if (breadcrumbs.isEmpty() || !crumb.equals(breadcrumbs.get(breadcrumbs.size() - 1))) {
+            if (breadcrumbs.size() >= MAX_BREADCRUMBS) breadcrumbs.remove(0);
+            breadcrumbs.add(crumb);
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (lastMemSample == null || now - lastMemSampleAt >= 2000L ||
+                subStage.startsWith("finish_") || subStage.equals("onLowMemory")) {
+            lastMemSample = captureMemSnap();
+            lastMemSampleAt = now;
+        }
+        MemSnap snap = lastMemSample;
+        boolean lowFlag = sawLowMemory || snap.sysLow;
+        int effTrim = Math.max(maxTrimLevel, snap.trim);
         prefs().edit()
             .putString(KEY_RUN_STATE, state)
-            .putString(KEY_LAST_STAGE, stage)
-            .putBoolean(KEY_INTENTIONAL_BG, bgFlag)
+            .putString(KEY_LAST_STAGE, "mode=" + modeName() + ",r=" + round + "," + subStage)
+            .putBoolean(KEY_INTENTIONAL_BG, intentionalBg)
+            .putInt(KEY_PREV_PID, snap.pid)
+            .putBoolean(KEY_PREV_STOPPED, stopped)
+            .putInt(KEY_PREV_MAX_TRIM, effTrim)
+            .putBoolean(KEY_PREV_LOW_MEM, lowFlag)
+            .putInt(KEY_PREV_IMPORTANCE, snap.imp)
+            .putLong(KEY_PREV_AVAIL_MB, snap.sysAvailMB)
+            .putLong(KEY_PREV_THRESH_MB, snap.sysThreshMB)
+            .putString(KEY_LAST_MEM, snap.format() + ",sampleAgeMs=" + (now - lastMemSampleAt))
+            .putString(KEY_BREADCRUMBS, joinStrings(breadcrumbs, " -> "))
+            .putString(KEY_LAST_NAV_TRAIL, joinStrings(navTrail, " | "))
             .commit();
     }
 
@@ -439,7 +629,7 @@ public class MainActivity extends Activity {
         b.setText(name);
         b.setAllCaps(false);
         b.setTextColor(ink);
-        b.setTextSize(13.5f);
+        b.setTextSize(13f);
         b.setBackground(rounded(sage, 12));
         b.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { r.run(); }
@@ -447,22 +637,71 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private void addFullButton(String name, Runnable r) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(40));
-        p.topMargin = dp(7);
-        root.addView(makeActionButton(name, r), p);
+    private void addPairedButtonRow(String leftName, Runnable leftAction, String rightName, Runnable rightAction, int heightDp, int topMarginDp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(heightDp));
+        rp.topMargin = dp(topMarginDp);
+        row.addView(makeActionButton(leftName, leftAction), new LinearLayout.LayoutParams(0, -1, 1f));
+        View spacer = new View(this);
+        row.addView(spacer, new LinearLayout.LayoutParams(dp(8), -1));
+        row.addView(makeActionButton(rightName, rightAction), new LinearLayout.LayoutParams(0, -1, 1f));
+        root.addView(row, rp);
     }
 
-    @Override protected void onPause() { super.onPause(); paused = true; }
-    @Override protected void onResume() { super.onResume(); paused = false; }
+    @Override
+    protected void onStart() {
+        super.onStart();
+        stopped = false;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        paused = false;
+        stopped = false;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        paused = true;
+        if (active) commitCheckpoint(currentRunState, "onPause");
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        stopped = true;
+        if (active) commitCheckpoint(currentRunState, "onStop");
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level > maxTrimLevel) maxTrimLevel = level;
+        if (active) commitCheckpoint(currentRunState, "trim_" + level);
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        sawLowMemory = true;
+        if (active) commitCheckpoint(currentRunState, "onLowMemory");
+    }
 
     private boolean isOfflineMode() {
         return mode == MODE_OFFLINE_BG || mode == MODE_LOCKSCREEN;
     }
 
+    private boolean isPublicMode() {
+        return mode == MODE_PUBLIC_BG || mode == MODE_PUBLIC_FG;
+    }
+
     private String modeName() {
         if (mode == MODE_LOCKSCREEN) return "lockscreen";
-        if (mode == MODE_PUBLIC_BG) return "public";
+        if (mode == MODE_PUBLIC_BG) return "public_bg";
+        if (mode == MODE_PUBLIC_FG) return "public_fg";
         return "offline";
     }
 
@@ -665,7 +904,11 @@ public class MainActivity extends Activity {
     private void recordTrail(String stage, Uri u, String reason) {
         String entry = stage + "(" + sanitizeUri(u) + " -> " + reason + ")";
         if (!navTrail.isEmpty() && entry.equals(navTrail.get(navTrail.size() - 1))) return;
-        if (navTrail.size() < MAX_NAV_TRAIL) navTrail.add(entry);
+        if (navTrail.size() >= MAX_NAV_TRAIL) navTrail.remove(0);
+        navTrail.add(entry);
+        if (active && (stage.endsWith("Main") || "pageStart".equals(stage) || "pageDone".equals(stage))) {
+            prefs().edit().putString(KEY_LAST_NAV_TRAIL, joinStrings(navTrail, " | ")).commit();
+        }
     }
 
     private void recordPromoDiag(String diag) {
@@ -706,9 +949,10 @@ public class MainActivity extends Activity {
             status.setText("测试正在运行，等待完成或点击“停止测试”。");
             return;
         }
-        String url = targetMode == MODE_PUBLIC_BG ? extractUrlToken(rawInput) : "";
-        Uri parsed = targetMode == MODE_PUBLIC_BG ? Uri.parse(url) : null;
-        if (targetMode == MODE_PUBLIC_BG) {
+        final boolean targetPublic = (targetMode == MODE_PUBLIC_BG || targetMode == MODE_PUBLIC_FG);
+        String url = targetPublic ? extractUrlToken(rawInput) : "";
+        Uri parsed = targetPublic ? Uri.parse(url) : null;
+        if (targetPublic) {
             NavDecision initDecision = classifyNavigation(parsed, false);
             if (initDecision.action != DECISION_ALLOW) {
                 status.setText("输入链接被拦截（未发起请求）：\n" + formatTargetDiag(parsed, initDecision.reason));
@@ -721,9 +965,12 @@ public class MainActivity extends Activity {
         active = true;
         loaded = false;
         intentionalBg = false;
+        sawLowMemory = false;
+        maxTrimLevel = 0;
         round = 0;
         pausedRounds = 0;
         lockedRounds = 0;
+        foregroundRounds = 0;
         suppressedAppSchemes = 0;
         suppressedPromoRedirects = 0;
         blockedSubCount = 0;
@@ -740,22 +987,33 @@ public class MainActivity extends Activity {
         visibilityTrack.clear();
         navTrail.clear();
         promoRedirectLogs.clear();
+        breadcrumbs.clear();
         blockedSubHosts.clear();
         cancelAllPendingTasks();
 
         started = SystemClock.elapsedRealtime();
         final int g = ++generation;
-        if (targetMode == MODE_PUBLIC_BG) recordTrail("init", parsed, "input_accepted");
+        lastMemSample = captureMemSnap();
+        lastMemSampleAt = SystemClock.elapsedRealtime();
+        memStartDiag = lastMemSample.format();
+        if (targetPublic) recordTrail("init", parsed, "input_accepted");
 
-        String initMsg = targetMode == MODE_LOCKSCREEN
-            ? "锁屏测试启动中：即将加载本地页面..."
-            : "测试启动；切后台执行多轮验证后回本应用查看结果。";
+        String initMsg;
+        if (targetMode == MODE_LOCKSCREEN) {
+            initMsg = "锁屏测试启动中：即将加载本地页面...";
+        } else if (targetMode == MODE_PUBLIC_FG) {
+            initMsg = "公开页前台对照测试运行中：请保持当前界面在前台亮屏，等待 4 轮自动滚动完成...";
+        } else {
+            initMsg = "测试启动；切后台执行多轮验证后回本应用查看结果。";
+        }
         status.setText(initMsg);
-        saveRunStateSync("FOREGROUND_LOADING", "mode=" + modeName() + ",init", false);
-        prefs().edit().putString(KEY_RESULT, "测试尚未完成（若进程被系统回收，重启后将显示异常诊断）").apply();
+        prefs().edit().putBoolean(KEY_PREV_RENDERER_CRASH, false).commit();
+        commitCheckpoint("FOREGROUND_LOADING", "init");
+        prefs().edit().putString(KEY_RESULT, "测试尚未完成（若进程被系统回收或异常终止，重启后将显示已记录的状态与微阶段诊断）").apply();
 
         try {
             view = new WebView(this);
+            if (targetMode == MODE_PUBLIC_FG) view.setKeepScreenOn(true);
             root.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             WebSettings s = view.getSettings();
             s.setJavaScriptEnabled(true);
@@ -776,9 +1034,9 @@ public class MainActivity extends Activity {
                 @Override public void onDownloadStart(String u, String ua, String cd, String mime, long len) {
                     if (!active || g != generation) return;
                     Uri dlUri = u != null ? Uri.parse(u) : null;
-                    String diag = formatTargetDiag(dlUri, "download_blocked mime=" + (mime == null ? "none" : mime));
+                    String diag = formatTargetDiag(dlUri, "download_blocked mime=" + (mime == null ? "none" : sanitizeToken(mime, 32)));
                     suppressedPromoRedirects++;
-                    recordTrail("downloadBlocked", dlUri, mime == null ? "download" : mime);
+                    recordTrail("downloadBlocked", dlUri, mime == null ? "download" : sanitizeToken(mime, 32));
                     recordPromoDiag(diag);
                 }
             });
@@ -904,6 +1162,7 @@ public class MainActivity extends Activity {
                     cancelPendingLandingCheck();
                     NavDecision d = classifyNavigation(addr, false);
                     recordTrail("pageStart", addr, d.reason);
+                    commitCheckpoint(currentRunState, "pageStart_" + safeHost(addr));
                     if (d.action == DECISION_ACCESS_GATE) {
                         scheduleFinish(g, "access_gate", formatTargetDiag(addr, d.reason));
                     } else if (d.action == DECISION_PROMO_OR_CDN_REDIRECT) {
@@ -940,10 +1199,29 @@ public class MainActivity extends Activity {
                 }
 
                 @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                    boolean didCrash = d != null && d.didCrash();
+                    int prio = d != null ? d.rendererPriorityAtExit() : -1;
+                    try {
+                        if (v != null) {
+                            if (v.getParent() instanceof ViewGroup) {
+                                ((ViewGroup) v.getParent()).removeView(v);
+                            }
+                        }
+                    } catch (Throwable ignored) { }
+                    if (view == v) view = null;
                     if (active && g == generation) {
-                        String detail = "reason=webview_renderer_exited didCrash=" + d.didCrash() + " priority=" + d.rendererPriorityAtExit();
-                        saveRunStateSync("RENDERER_GONE", detail, intentionalBg);
-                        scheduleFinish(g, "renderer_gone", detail);
+                        String detail = "reason=webview_renderer_exited didCrash=" + didCrash + " priority=" + prio;
+                        prefs().edit().putBoolean(KEY_PREV_RENDERER_CRASH, didCrash).commit();
+                        commitCheckpoint("RENDERER_GONE", "renderer_gone_crash_" + didCrash);
+                        finishRun("renderer_gone", detail);
+                    }
+                    final WebView dead = v;
+                    if (dead != null) {
+                        main.post(new Runnable() {
+                            @Override public void run() {
+                                try { dead.destroy(); } catch (Throwable ignored) { }
+                            }
+                        });
                     }
                     return true;
                 }
@@ -952,6 +1230,7 @@ public class MainActivity extends Activity {
                     if (!active || g != generation || loaded) return;
                     if (offlineRun) {
                         loaded = true;
+                        commitCheckpoint("FOREGROUND_LOADING", "offline_page_done");
                         postDelayedTracked(new Runnable() {
                             @Override public void run() { observeInitial(g); }
                         }, 600);
@@ -961,6 +1240,7 @@ public class MainActivity extends Activity {
                     NavDecision d = classifyNavigation(address, false);
                     lastLandingDiag = formatTargetDiag(address, d.reason);
                     recordTrail("pageDone", address, d.reason);
+                    commitCheckpoint(currentRunState, "pageDone_" + safeHost(address));
                     if (d.action == DECISION_ACCESS_GATE) {
                         scheduleFinish(g, "access_gate", lastLandingDiag);
                         return;
@@ -978,7 +1258,7 @@ public class MainActivity extends Activity {
                     if (isNoteDetailPath(address)) {
                         cancelPendingLandingCheck();
                         loaded = true;
-                        saveRunStateSync("FOREGROUND_LOADING", "note_detail_loaded", false);
+                        commitCheckpoint("FOREGROUND_LOADING", "note_detail_loaded");
                         postDelayedTracked(new Runnable() {
                             @Override public void run() { observeInitial(g); }
                         }, 800);
@@ -988,7 +1268,7 @@ public class MainActivity extends Activity {
                 }
             });
 
-            final long timeoutMs = targetMode == MODE_LOCKSCREEN ? 55000L : 45000L;
+            final long timeoutMs = targetMode == MODE_LOCKSCREEN ? 60000L : 50000L;
             postDelayedTracked(new Runnable() {
                 @Override public void run() {
                     if (active && g == generation) finishRun("timeout", "reason=timed_out_after_" + (timeoutMs / 1000) + "s");
@@ -1048,13 +1328,14 @@ public class MainActivity extends Activity {
 
     private void observeInitial(final int g) {
         if (!active || g != generation) return;
+        commitCheckpoint("FOREGROUND_LOADING", "r0_obs_call");
         evalJsSafe(g, OBSERVE, new android.webkit.ValueCallback<String>() {
             @Override public void onReceiveValue(String result) {
                 if (!active || g != generation) return;
                 try {
                     JSONObject o = new JSONObject(result);
                     if (o.optBoolean("appOnlyCommentWall")) appOnlyCommentWall = true;
-                    if (mode == MODE_PUBLIC_BG && o.optBoolean("possibleGate")) {
+                    if (isPublicMode() && o.optBoolean("possibleGate")) {
                         finishRun("access_gate", "gateAtRound=0\n" + formatTargetDiag(safeCurrentUri(), "dom_login_or_verify_gate"));
                         return;
                     }
@@ -1064,22 +1345,28 @@ public class MainActivity extends Activity {
                     expandTrack.add(o.optInt("expandLabels"));
                     visibilityTrack.add(o.optString("visibility", "unknown"));
                     lastScrollerTag = o.optString("scrollerTag", "unknown");
-                    if (o.optBoolean("appOnlyCommentWall")) appOnlyCommentWall = true;
                     if (o.optInt("declaredTotal", -1) >= 0) declaredTotal = o.optInt("declaredTotal");
+                    commitCheckpoint("FOREGROUND_LOADING", "r0_obs_ok");
                 } catch (Exception e) {
                     finishRun("no_dom", "reason=initial_observe_failed");
                     return;
                 }
 
                 if (mode == MODE_LOCKSCREEN) {
-                    String tip = "锁屏测试已就绪：请在 10 秒内按电源键锁屏，保持约 15 秒后再解锁查看报告。";
+                    String tip = "锁屏测试已就绪：请在 10 秒内按电源键锁屏，保持约 20 秒后再解锁查看报告。";
                     status.setText(tip);
-                    saveRunStateSync("BG_ROUND_RUNNING", "lockscreen_waiting", false);
+                    commitCheckpoint("BG_ROUND_RUNNING", "lockscreen_waiting");
                     prefs().edit().putString(KEY_RESULT, tip).apply();
                     pollForLockscreen(g);
+                } else if (mode == MODE_PUBLIC_FG) {
+                    intentionalBg = false;
+                    commitCheckpoint("FOREGROUND_LOADING", "fg_control_stay_visible");
+                    postDelayedTracked(new Runnable() {
+                        @Override public void run() { runNextRound(g); }
+                    }, 1500);
                 } else {
                     intentionalBg = true;
-                    saveRunStateSync("INTENTIONAL_BG_SWITCH", "mode=" + modeName() + ",round=0", true);
+                    commitCheckpoint("INTENTIONAL_BG_SWITCH", "bg_pre_moveToBack");
                     try {
                         Toast.makeText(MainActivity.this, "小G实验室：已正常切至后台测试（非闪退），完成后回应用查看报告", Toast.LENGTH_SHORT).show();
                     } catch (Throwable ignored) { }
@@ -1088,7 +1375,12 @@ public class MainActivity extends Activity {
                         finishRun("background_failed", "reason=move_task_to_back_returned_false");
                         return;
                     }
-                    saveRunStateSync("BG_ROUND_RUNNING", "mode=" + modeName() + ",round=0", true);
+                    commitCheckpoint("BG_ROUND_RUNNING", "bg_post_moveToBack");
+                    postDelayedTracked(new Runnable() {
+                        @Override public void run() {
+                            if (active && g == generation) commitCheckpoint("BG_ROUND_RUNNING", "bg_hb_1100ms");
+                        }
+                    }, 1100);
                     postDelayedTracked(new Runnable() {
                         @Override public void run() { runNextRound(g); }
                     }, 2200);
@@ -1100,6 +1392,7 @@ public class MainActivity extends Activity {
     private void pollForLockscreen(final int g) {
         if (!active || g != generation) return;
         if (isDeviceLockedOrScreenOff()) {
+            commitCheckpoint("BG_ROUND_RUNNING", "lockscreen_detected");
             postDelayedTracked(new Runnable() {
                 @Override public void run() { runNextRound(g); }
             }, 1500);
@@ -1121,21 +1414,34 @@ public class MainActivity extends Activity {
             concludeRounds(null);
             return;
         }
-        if (mode == MODE_PUBLIC_BG) {
+        final int nextR = round + 1;
+        String activeState = mode == MODE_PUBLIC_FG ? "FOREGROUND_LOADING" : "BG_ROUND_RUNNING";
+        commitCheckpoint(activeState, "r" + nextR + "_wakeup");
+
+        if (isPublicMode()) {
             Uri cur = safeCurrentUri();
             NavDecision d = classifyNavigation(cur, false);
             if (d.action != DECISION_ALLOW || !isNoteDetailPath(cur)) {
                 finishRun(d.action == DECISION_ACCESS_GATE ? "access_gate" : "navigation_blocked", formatTargetDiag(cur, "pre_scroll_navigation_check"));
                 return;
             }
-            evalJsSafe(g, OBSERVE, result -> {
-                if (!active || g != generation) return;
-                try {
-                    JSONObject o = new JSONObject(result);
-                    if (o.optBoolean("appOnlyCommentWall")) appOnlyCommentWall = true;
-                    if (o.optBoolean("possibleGate")) { finishRun("access_gate", "reason=dom_gate_before_scroll"); return; }
-                    performRound(g);
-                } catch (Exception e) { finishRun("no_dom", "reason=pre_scroll_observe_failed"); }
+            commitCheckpoint(activeState, "r" + nextR + "_pre_obs_call");
+            evalJsSafe(g, OBSERVE, new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String result) {
+                    if (!active || g != generation) return;
+                    try {
+                        JSONObject o = new JSONObject(result);
+                        commitCheckpoint(mode == MODE_PUBLIC_FG ? "FOREGROUND_LOADING" : "BG_ROUND_RUNNING", "r" + nextR + "_pre_obs_ok");
+                        if (o.optBoolean("appOnlyCommentWall")) appOnlyCommentWall = true;
+                        if (o.optBoolean("possibleGate")) {
+                            finishRun("access_gate", "gateAtRound=" + nextR + "\nreason=dom_gate_before_scroll");
+                            return;
+                        }
+                        performRound(g);
+                    } catch (Exception e) {
+                        finishRun("no_dom", "reason=pre_scroll_observe_failed");
+                    }
+                }
             });
             return;
         }
@@ -1147,6 +1453,7 @@ public class MainActivity extends Activity {
         round++;
         final boolean stepPaused = paused;
         final boolean stepLocked = isDeviceLockedOrScreenOff();
+        final String activeState = mode == MODE_PUBLIC_FG ? "FOREGROUND_LOADING" : "BG_ROUND_RUNNING";
 
         String preAction = "";
         int px = isOfflineMode() ? 360 : 520;
@@ -1154,11 +1461,13 @@ public class MainActivity extends Activity {
             preAction = "var b=document.getElementById('expand');if(b&&!b.disabled)b.click();";
         }
         String scrollJs = String.format(Locale.US, SCROLL_TEMPLATE, preAction, px, px, px, isOfflineMode() ? "true" : "false");
-        final long waitMs = isOfflineMode() ? 1600L : 2200L;
+        final long waitMs = 2400L;
 
+        commitCheckpoint(activeState, "r" + round + "_scroll_call");
         evalJsSafe(g, scrollJs, new android.webkit.ValueCallback<String>() {
             @Override public void onReceiveValue(String r) {
                 if (!active || g != generation) return;
+                commitCheckpoint(activeState, "r" + round + "_scroll_ok");
                 postDelayedTracked(new Runnable() {
                     @Override public void run() { observeRound(g, stepPaused, stepLocked); }
                 }, waitMs);
@@ -1168,6 +1477,8 @@ public class MainActivity extends Activity {
 
     private void observeRound(final int g, final boolean stepPaused, final boolean stepLocked) {
         if (!active || g != generation) return;
+        final String activeState = mode == MODE_PUBLIC_FG ? "FOREGROUND_LOADING" : "BG_ROUND_RUNNING";
+        commitCheckpoint(activeState, "r" + round + "_post_obs_call");
         evalJsSafe(g, OBSERVE, new android.webkit.ValueCallback<String>() {
             @Override public void onReceiveValue(String r) {
                 if (!active || g != generation) return;
@@ -1186,16 +1497,16 @@ public class MainActivity extends Activity {
 
                     if (stepPaused && paused && "hidden".equals(vis)) pausedRounds++;
                     if (stepLocked && isDeviceLockedOrScreenOff() && "hidden".equals(vis)) lockedRounds++;
+                    if (!stepPaused && !paused && "visible".equals(vis)) foregroundRounds++;
 
-                    saveRunStateSync("BG_ROUND_RUNNING", "mode=" + modeName() + ",round=" + round + "/" + MAX_ROUNDS, intentionalBg);
-                    prefs().edit().putString(
-                        KEY_RESULT,
-                        "进行中 round=" + round + "/" + MAX_ROUNDS +
+                    commitCheckpoint(activeState, "r" + round + "_post_obs_ok");
+                    String progress = "进行中 mode=" + modeName() + " round=" + round + "/" + MAX_ROUNDS +
                         " scrollTrack=" + joinInts(scrollTrack) +
-                        " commentTrack=" + joinInts(commentTrack)
-                    ).apply();
+                        " commentTrack=" + joinInts(commentTrack);
+                    if (mode == MODE_PUBLIC_FG) status.setText(progress);
+                    prefs().edit().putString(KEY_RESULT, progress).apply();
 
-                    if (mode == MODE_PUBLIC_BG) {
+                    if (isPublicMode()) {
                         Uri cur = safeCurrentUri();
                         NavDecision d = classifyNavigation(cur, false);
                         if (d.action == DECISION_ACCESS_GATE || lastObs.optBoolean("possibleGate") || (cur != null && isGateLandingPath(cur))) {
@@ -1222,6 +1533,7 @@ public class MainActivity extends Activity {
             ",synthScroll:" + o.optInt("synthScrolls", -1) +
             ",timer:" + o.optInt("timers", -1) +
             ",raf:" + o.optInt("rafs", -1) +
+            ",maxTimerLagMs:" + o.optInt("maxTimerLagMs", -1) +
             ",fixtureHandler:" + o.optInt("fixtureHandlerRuns", -1);
     }
 
@@ -1238,11 +1550,15 @@ public class MainActivity extends Activity {
 
         String code;
         if (mode == MODE_OFFLINE_BG) {
-            code = (pausedRounds == MAX_ROUNDS && scrollMoved && cDelta >= 14) ? "offline_background_pass" : "offline_inconclusive";
+            code = (pausedRounds == MAX_ROUNDS && scrollMoved && cInit == 6 && cFinal == 24) ? "offline_background_pass" : "offline_inconclusive";
         } else if (mode == MODE_LOCKSCREEN) {
-            if (lockedRounds == MAX_ROUNDS && scrollMoved && cDelta >= 14) code = "lockscreen_background_pass";
+            if (lockedRounds == MAX_ROUNDS && scrollMoved && cInit == 6 && cFinal == 24) code = "lockscreen_background_pass";
             else if (lockedRounds > 0 && (scrollMoved || cDelta > 0)) code = "lockscreen_partial";
             else code = "lockscreen_inconclusive";
+        } else if (mode == MODE_PUBLIC_FG) {
+            if (foregroundRounds < MAX_ROUNDS) code = "public_foreground_interrupted";
+            else if (scrollMoved && cDelta > 0) code = "public_foreground_comment_nodes_increased";
+            else code = "public_foreground_dom_observed";
         } else {
             if (pausedRounds == 0) code = "public_foreground_only";
             else if (pausedRounds == MAX_ROUNDS && scrollMoved && cDelta > 0) code = "public_background_comment_nodes_increased";
@@ -1309,7 +1625,8 @@ public class MainActivity extends Activity {
         generation++;
         cancelAllPendingTasks();
 
-        saveRunStateSync("renderer_gone".equals(code) ? "RENDERER_GONE" : "COMPLETED_CLEAN", code + " round=" + round + "/" + MAX_ROUNDS, intentionalBg);
+        String memEndDiag = captureMemSnap().format();
+        commitCheckpoint("renderer_gone".equals(code) ? "RENDERER_GONE" : "COMPLETED_CLEAN", "finish_" + code);
 
         String provider = "unknown";
         try {
@@ -1319,13 +1636,14 @@ public class MainActivity extends Activity {
 
         StringBuilder report = new StringBuilder();
         report.append(code)
-            .append("\nversion=0.4")
+            .append("\nversion=0.5")
             .append("\ncountKind=").append(isOfflineMode() ? "fixture" : "heuristic_dom_nodes")
             .append("\nmode=").append(modeName())
             .append("\nexitStatus=").append("renderer_gone".equals(code) ? "renderer_gone" : "activity_destroyed".equals(code) ? "activity_destroyed" : "clean_finish")
             .append("\nintentionalBgSwitch=").append(intentionalBg)
             .append("\nprevCrash=").append(prevCrashDiag)
             .append("\nrounds=").append(round).append("/").append(MAX_ROUNDS)
+            .append("\nforegroundRounds=").append(foregroundRounds).append("/").append(MAX_ROUNDS)
             .append("\npausedRounds=").append(pausedRounds).append("/").append(MAX_ROUNDS)
             .append("\nlockedOrScreenOffRounds=").append(lockedRounds).append("/").append(MAX_ROUNDS)
             .append("\nscrollTrack=").append(joinInts(scrollTrack))
@@ -1333,6 +1651,9 @@ public class MainActivity extends Activity {
             .append("\ncommentTrack=").append(joinInts(commentTrack))
             .append("\nexpandTrack=").append(joinInts(expandTrack))
             .append("\nvisibilityTrack=").append(joinStrings(visibilityTrack, "->"))
+            .append("\nmemStart=").append(memStartDiag)
+            .append("\nmemEnd=").append(memEndDiag)
+            .append("\nbreadcrumbs=").append(joinStrings(breadcrumbs, " -> "))
             .append("\nsuppressedAppSchemes=").append(suppressedAppSchemes)
             .append("\nsuppressedPromoRedirects=").append(suppressedPromoRedirects)
             .append("\npromoRedirectLogs=").append(joinStrings(promoRedirectLogs, " | "))
@@ -1360,6 +1681,7 @@ public class MainActivity extends Activity {
         view = null;
         if (old != null) {
             try {
+                old.setKeepScreenOn(false);
                 old.stopLoading();
                 old.setDownloadListener(null);
                 old.setWebChromeClient(null);
